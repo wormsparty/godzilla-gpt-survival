@@ -1,10 +1,13 @@
-//! Fixed-step rules for the pumping station. Positions lie in the XZ plane.
+//! Fixed-step rules for the locks district. Positions lie in the XZ plane.
 pub mod level;
+pub mod nef;
 mod prowler;
+
+use nef::{Danger, Nef};
 
 use glam::{Vec2, Vec3};
 use level::{CACHES, Cache, Kind, chest, clear, solids};
-pub use prowler::{Behaviour, Prowler};
+pub use prowler::{Behaviour, Hunter, Prowler};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,7 +28,24 @@ pub enum Stage {
     #[default]
     Offline,
     Powered,
+    #[serde(alias = "Balancing", alias = "Draining")]
     Pumping,
+    Approach,
+    Crossing,
+    Cleared,
+    Cabin,
+    Final,
+    Won,
+}
+
+impl Stage {
+    pub fn hunters(self) -> &'static [Hunter] {
+        match self {
+            Self::Powered => &[Hunter::Alley],
+            Self::Pumping => &[Hunter::Turbines, Hunter::Intake],
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -55,6 +75,7 @@ pub struct Command {
 pub enum Interaction {
     Panel(Stage),
     Search(Cache),
+    Resonance,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,8 +86,16 @@ pub enum Event {
     Reloaded(PlayerId),
     Healed(PlayerId),
     Hurt(PlayerId),
-    Growl,
-    Swipe,
+    Growl(Hunter),
+    Swipe(Hunter),
+    Neutralized(Hunter),
+    Omen,
+    Reveal,
+    Warning(Danger),
+    Impact(Danger),
+    Calm,
+    Checkpoint,
+    Fall,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -101,6 +130,14 @@ pub struct Session {
     pub stage: Stage,
     pub prowler: Prowler,
     pub searched: BTreeSet<Cache>,
+    #[serde(default)]
+    pub nef: Nef,
+    #[serde(default = "hall_patrols")]
+    hall: [Prowler; 2],
+}
+
+fn hall_patrols() -> [Prowler; 2] {
+    [Hunter::Turbines, Hunter::Intake].map(Prowler::new)
 }
 
 impl Default for Session {
@@ -111,11 +148,21 @@ impl Default for Session {
             stage: Stage::Offline,
             prowler: Prowler::default(),
             searched: BTreeSet::new(),
+            nef: Nef::default(),
+            hall: hall_patrols(),
         }
     }
 }
 
 impl Session {
+    pub fn hunter(&self, id: Hunter) -> &Prowler {
+        match id {
+            Hunter::Alley => &self.prowler,
+            Hunter::Turbines => &self.hall[0],
+            Hunter::Intake => &self.hall[1],
+        }
+    }
+
     pub fn player(&self, player: PlayerId) -> &Player {
         &self.players[&player]
     }
@@ -126,6 +173,16 @@ impl Session {
 
     pub fn interaction(&self, player: PlayerId) -> Option<Interaction> {
         let pos = self.players.get(&player)?.pos;
+        if self.stage == Stage::Won {
+            return None;
+        }
+        if self.stage == Stage::Final
+            && self.nef.open(self.stage)
+            && self.nef.cooldown == 0
+            && level::at_resonator(pos)
+        {
+            return Some(Interaction::Resonance);
+        }
         if solids(self.stage).any(|b| {
             let front = b.center + Vec3::Z * b.size.z * 0.5;
             b.kind == Kind::Panel(self.stage)
@@ -145,20 +202,31 @@ impl Session {
     }
 
     pub fn save(&self) -> Result<String, ron::Error> {
-        ron::to_string(&(1u32, self))
+        ron::to_string(&(3u32, self))
     }
 
     pub fn load(data: &str) -> Option<Self> {
-        let (version, s): (u32, Self) = ron::from_str(data).ok()?;
-        (version == 1
+        let (version, mut s): (u32, Self) = ron::from_str(data).ok()?;
+        // Older saves could be on the hall side of the new automatic door.
+        if version == 2
+            && s.stage == Stage::Approach
+            && s.players.get(&LOCAL)?.pos.y > level::HALL_EXIT
+        {
+            s.stage = Stage::Pumping;
+        }
+        ((matches!(version, 2 | 3)
+            || (version == 1
+                && matches!(s.stage, Stage::Offline | Stage::Powered | Stage::Pumping)))
+            && s.nef.valid(s.stage)
+            && s.hall.iter().all(Prowler::valid)
             && s.players.contains_key(&LOCAL)
             && s.players.values().all(|p| {
                 p.pos.is_finite()
                     && p.hp > 0
                     && p.hp <= MAX_HP
                     && p.loaded <= MAGAZINE
-                    && p.kits <= 2
-                    && p.reserve <= 5
+                    && p.kits <= 3
+                    && p.reserve <= 10
                     && p.reloading <= RELOAD_TICKS
                     && p.recoil <= SHOT_TICKS
             })
@@ -172,12 +240,17 @@ impl Session {
         if self.players.values().all(|p| p.hp == 0) {
             return events;
         }
+        let tick = self.tick;
         let input = |id| {
             commands
                 .iter()
-                .find(|c| c.tick == self.tick && c.player == id)
+                .find(|c| c.tick == tick && c.player == id)
                 .map_or(Input::default(), |c| c.input)
         };
+        if self.stage == Stage::Won {
+            self.step_nef(&mut events);
+            return events;
+        }
         let mut noise = None;
         let mut actions = Vec::new();
         for (&id, player) in &mut self.players {
@@ -196,8 +269,8 @@ impl Session {
             let delta = cmd.direction.clamp_length_max(1.) * (speed / HZ as f32);
             let before = player.pos;
             slide(&mut player.pos, delta, self.stage);
-            if running && player.pos != before && player.pos.distance(self.prowler.pos) < 6.5 {
-                noise = Some(player.pos);
+            if running && player.pos != before {
+                noise = Some((player.pos, 6.5));
             }
             if cmd.interact {
                 actions.push(id);
@@ -210,13 +283,16 @@ impl Session {
             match action {
                 Interaction::Panel(Stage::Offline) => self.stage = Stage::Powered,
                 Interaction::Panel(Stage::Powered) => self.stage = Stage::Pumping,
-                Interaction::Panel(Stage::Pumping) => continue,
+                Interaction::Panel(Stage::Cabin) => self.start_final(),
+                Interaction::Panel(_) => continue,
+                Interaction::Resonance => self.nef.resonate(),
                 Interaction::Search(cache) => {
                     self.searched.insert(cache);
                     let player = self.players.get_mut(&id).unwrap();
                     match cache {
-                        Cache::Workshop => player.reserve += 3,
-                        Cache::Alley => player.kits += 1,
+                        Cache::Workshop | Cache::Turbines => player.reserve += 3,
+                        Cache::Bridge => player.reserve += 2,
+                        Cache::Alley | Cache::Intake => player.kits += 1,
                     }
                 }
             }
@@ -251,15 +327,37 @@ impl Session {
                 } else {
                     player.loaded -= 1;
                     player.recoil = SHOT_TICKS;
-                    let hit = self.prowler.shoot(shot, player.pos, self.stage);
+                    let hit = prowler::shoot(
+                        self.stage,
+                        &mut self.prowler,
+                        &mut self.hall,
+                        shot,
+                        player.pos,
+                        &mut events,
+                    ) || self.nef.shoot(shot, player.pos, self.stage);
                     events.push(Event::Fired(id, hit));
-                    noise = Some(player.pos);
+                    noise = Some((player.pos, 16.));
                 }
             }
         }
-        if self.stage == Stage::Powered {
-            self.prowler.step(&mut self.players, noise, &mut events);
+        if self.stage == Stage::Pumping
+            && self.players.values().any(|p| {
+                p.hp > 0
+                    && p.pos.x.abs() < 2.
+                    && (nef::TRIGGER..=level::HALL_EXIT).contains(&p.pos.y)
+            })
+        {
+            self.stage = Stage::Approach;
+            events.push(Event::Checkpoint);
         }
+        for &id in self.stage.hunters() {
+            let hunter = id.get_mut(&mut self.prowler, &mut self.hall);
+            let heard = noise
+                .filter(|(pos, range)| hunter.pos.distance(*pos) <= *range)
+                .map(|(pos, _)| pos);
+            hunter.step(id, &mut self.players, heard, &mut events);
+        }
+        self.step_nef(&mut events);
         self.tick += 1;
         events
     }
@@ -359,7 +457,7 @@ mod tests {
             s.advance(&[use_panel(other, 1), use_panel(LOCAL, 1)]),
             vec![
                 Event::Used(LOCAL, Interaction::Panel(Stage::Offline)),
-                Event::Growl
+                Event::Growl(Hunter::Alley)
             ]
         );
         s.players.get_mut(&other).unwrap().pos = Vec2::new(0., -18.);

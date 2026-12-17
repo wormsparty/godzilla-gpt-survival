@@ -2,12 +2,13 @@
 
 ## Cadre à respecter
 
-Les jalons 1 et 2 sont implémentés. Poursuivre avec le jalon 3 lors de la prochaine demande de développement. Garder chaque jalon jouable et mettre à jour le plan lorsque des décisions sont validées.
+Les jalons 1 à 3 sont implémentés. La durée du prototype reste à mesurer en première partie. Poursuivre avec le jalon 4 lors de la prochaine demande de développement. Garder chaque jalon jouable et mettre à jour le plan lorsque des décisions sont validées.
 
 - **Première livraison** — Jeu solo sur ordinateur, en Rust, en 3D temps réel, à la troisième personne avec caméra à l'épaule.
 - **Durée retenue** — Viser 30 à 45 minutes pour une première partie complète, dans un quartier dense avec un affrontement final. Le prototype sera plus court.
 - **Mise en scène retenue** — Scénariser toutes les apparitions du géant. Le joueur ignore quand il reviendra. Aucun tirage aléatoire ni minuteur global ne déclenche son retour.
 - **Expérience** — Incarner une femme adulte aux cheveux longs, compétente et vulnérable. Faire ressentir le prix de chaque munition et de chaque soin, puis bouleverser le rythme dès que le géant surgit. Garder un ton grave, même au sommet de l'action.
+- **Action et survie** — Éviter les puzzles et les mini-jeux de déverrouillage. Garder les interactions directes. Faire porter les choix sur le terrain, les menaces, la fuite, le combat et le risque de dépenser des ressources pour en récupérer.
 - **Objectif** — Survivre aux rencontres, affaiblir éventuellement le géant à chacune d'elles et le tuer dans le face-à-face final.
 - **Évolutions prévues** — Publier le prototype Web sur GitHub Pages via la CI. Préserver la possibilité de jouer en coopération P2P pour une version ultérieure.
 
@@ -91,13 +92,19 @@ Repères techniques pour l'implémentation future — [pas fixe et interpolation
 
 1. **Socle jouable (implémenté).** Créer l'espace Cargo et une pièce en volumes simples reliée à une ruelle. Intégrer déplacement, caméra, collisions et interaction. Vérifier que la visée reste libre en angle fermé et que les déplacements restent cohérents à différentes fréquences d'affichage.
 2. **Boucle de survie (implémentée).** Ajouter le rôdeur, la fouille, les consommables, les blessures et la reprise au point de contrôle. Valider deux parcours du même lieu, en évitant l'ennemi puis en le combattant. Vérifier les stocks après reprise.
-3. **Prototype de 8 à 12 minutes.** Relier la station à la passerelle. Intégrer la première irruption avec géant animé provisoire, changement de rendu, musique synchronisée et retrait. Ajouter un accès de test au final simplifié. Vérifier qu'une fuite comme une prise de risque permettent de progresser et que les PV du final diffèrent effectivement.
+3. **Prototype de 8 à 12 minutes (implémenté, durée à confirmer).** Relier la station à la passerelle. Intégrer la première irruption avec géant animé provisoire, changement de rendu, musique synchronisée et retrait. Ajouter un accès de test au final simplifié. Vérifier qu'une fuite comme une prise de risque permettent de progresser et que les PV du final diffèrent effectivement.
 4. **Quartier complet.** Construire le marché, le retour au canal, l'écluse et la cale. Intégrer les deux autres apparitions et le combat final. Tester le trajet aller-retour, les déclencheurs franchis plusieurs fois, les morts en pleine séquence et une victoire sans ressources à l'entrée du final.
 5. **Finition sur ordinateur.** Finaliser modèles, cheveux, animations, ombrage, musique, mixage, options et menus. Mesurer les temps d'image pendant les apparitions sur une machine de référence documentée. Viser 60 images/s en 1080p. Faire chronométrer des premières parties sans aide et ajuster la durée, les ressources et les ouvertures. Tester l'exécutable optimisé avec ses ressources hors de l'arborescence de développement.
 
 ### Bilan du jalon 2
 
 La galerie couverte à gauche permet de contourner la patrouille au pas. Le point de contrôle est enregistré à l’ouverture du sas. La réserve de la station contient trois cartouches et celle de la ruelle un kit. Les deux parcours, les stocks et les reprises après mort sont consignés dans le [bilan des essais](README.md#bilan-du-jalon-2). Le lancement natif Wayland est vérifié. Les valeurs de combat et le mixage sont provisoires.
+
+### Bilan du jalon 3
+
+La halle des turbines relie directement les pompes à la passerelle. Deux rôdeurs gardent des réserves facultatives. Les caisses permettent de les contourner au pas. Le franchissement de la sortie ferme la porte et enregistre la partie. La première irruption dure 48 secondes à partir du franchissement. La voie couverte, le poste de tir et la caisse exposée permettent de comparer les stocks et les blessures. Le sas donne provisoirement accès à la cabine du final simplifié. Le jalon 4 remplacera ce raccourci de test par le trajet dans le quartier. Préserver les points de contrôle, les identifiants des rencontres et le calcul unique des PV.
+
+Le [bilan des essais](README.md#bilan-du-jalon-3) détaille les parcours, la victoire sans consommables et les limites du chronométrage. La pression des patrouilles, le temps passé à couvert et le mixage restent à évaluer en première partie.
 
 ### Vérifications à conserver
 

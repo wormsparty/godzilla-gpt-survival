@@ -34,6 +34,7 @@ pub struct Controls {
     pub yaw: f32,
     pub pitch: f32,
     pub captured: bool,
+    pub shake_enabled: bool,
     pub restart: bool,
     pub restore: bool,
     pub inventory: bool,
@@ -49,6 +50,7 @@ impl Default for Controls {
             yaw: 0.,
             pitch: -0.13,
             captured: false,
+            shake_enabled: true,
             restart: false,
             restore: false,
             inventory: false,
@@ -69,6 +71,7 @@ impl Controls {
         *self = Self {
             keys: self.keys,
             captured: self.captured,
+            shake_enabled: self.shake_enabled,
             ..default()
         };
     }
@@ -89,7 +92,7 @@ impl Controls {
             self.binding = Some(0);
         } else if let Some(index) = self.binding
             && let Some(&key) = keys.get_just_pressed().next()
-            && !matches!(key, KeyCode::F4 | KeyCode::F9)
+            && !matches!(key, KeyCode::F3 | KeyCode::F4 | KeyCode::F9)
             && !self.pending[..index].contains(&key)
         {
             self.pending[index] = key;
@@ -140,6 +143,9 @@ pub fn sample(
                 .is_some();
     }
     controls.rebind(&keys);
+    if controls.binding.is_none() && keys.just_pressed(KeyCode::F3) {
+        controls.shake_enabled = !controls.shake_enabled;
+    }
     if !controls.captured || controls.binding.is_some() {
         controls.input = Input::default();
         controls.inventory = false;

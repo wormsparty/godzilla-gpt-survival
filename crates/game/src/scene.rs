@@ -1,7 +1,8 @@
+pub mod canal;
 use crate::{Controls, Station};
 use bevy::prelude::*;
 use simulation::{
-    LOCAL, Stage,
+    Hunter, LOCAL, Stage,
     level::{BLOCKS, CACHES, Cache, Kind},
 };
 
@@ -17,6 +18,7 @@ pub struct Limb {
 #[derive(Component)]
 pub enum Signal {
     Gate,
+    Architecture(Kind),
     Cache(Cache),
     Ready(Stage),
     Active(Stage),
@@ -135,6 +137,40 @@ pub fn build(
                 kit.slab(&iron, p, s);
                 kit.slab(&light, p - Vec3::Y * 0.18, vec3(2.6, 0.05, 0.17));
                 kit.light(p - Vec3::Y * 0.39, Color::srgb_u8(255, 242, 213), 95000.);
+            }
+            Kind::ServiceDoor | Kind::BridgeDoor | Kind::CabinDoor | Kind::Barrier | Kind::Span => {
+                let id = kit.slab(&iron, p, s);
+                kit.commands
+                    .entity(id)
+                    .insert(Signal::Architecture(block.kind));
+                if block.kind != Kind::Span {
+                    for sign in [-1., 1.] {
+                        let strip = kit.slab(
+                            &yellow,
+                            p + Vec3::Y * sign * s.y * 0.34,
+                            vec3(s.x, 0.14, s.z + 0.02),
+                        );
+                        kit.commands
+                            .entity(strip)
+                            .insert(Signal::Architecture(block.kind));
+                    }
+                }
+            }
+            Kind::Rail => {
+                kit.slab(&iron, p, s);
+                kit.slab(&yellow, p + Vec3::Y * s.y * 0.48, vec3(s.x, 0.05, s.z));
+            }
+            Kind::Resonator => {
+                kit.slab(&green, p, s);
+                for i in 0..4 {
+                    kit.part(
+                        &pipe,
+                        &mint,
+                        p + Vec3::Y * (0.21 * i as f32 - 0.1),
+                        vec3(1.37, 0.06, 1.37),
+                    );
+                }
+                kit.light(p + Vec3::Y * 1.25, Color::srgb_u8(77, 255, 198), 41000.);
             }
             Kind::Gate => {
                 let gate = kit.slab(&iron, p, s);
@@ -267,20 +303,21 @@ pub fn build(
     for cache in CACHES {
         let pos = cache.position();
         let p = vec3(pos.x, 0.34, pos.y);
+        // In the hall, both approaches run across the building.
+        let mut case_transform = Transform::from_translation(p);
+        if matches!(cache, Cache::Turbines | Cache::Intake) {
+            case_transform.rotate_y(std::f32::consts::FRAC_PI_2);
+        }
         let root = kit
             .commands
-            .spawn((
-                Signal::Cache(cache),
-                Transform::from_translation(p),
-                Visibility::default(),
-            ))
+            .spawn((Signal::Cache(cache), case_transform, Visibility::default()))
             .id();
         let case = kit.slab(&iron, Vec3::ZERO, vec3(0.67, 0.62, 0.58));
         let lid = kit.slab(&yellow, Vec3::Y * 0.3, vec3(0.71, 0.09, 0.62));
         kit.commands.entity(root).add_children(&[case, lid]);
         for side in [-1., 1.] {
             let offset = Vec3::Z * side * 0.3;
-            if cache == Cache::Workshop {
+            if !matches!(cache, Cache::Alley | Cache::Intake) {
                 for i in -1..=1 {
                     let mark = kit.slab(
                         &amber,
@@ -297,7 +334,10 @@ pub fn build(
             }
         }
     }
-    prowler(&mut kit, &mut materials);
+    canal::build(&mut kit, &mut materials);
+    for id in Hunter::ALL {
+        prowler(&mut kit, &mut materials, id);
+    }
     technician(&mut kit, &mut materials);
 }
 
@@ -430,10 +470,19 @@ pub fn power(station: Res<Station>, mut signals: Query<(&Signal, &mut Visibility
         let show = match signal {
             Signal::Cache(cache) => !station.session.searched.contains(cache),
             Signal::Gate => station.session.stage == Stage::Offline,
+            Signal::Architecture(kind) => {
+                if *kind == Kind::Span && station.session.stage == Stage::Crossing {
+                    station.session.nef.elapsed < simulation::nef::BREAK
+                } else {
+                    kind.present(station.session.stage)
+                }
+            }
             Signal::Ready(stage) => *stage == station.session.stage,
             Signal::Active(stage) => match stage {
                 Stage::Offline => station.session.stage != Stage::Offline,
-                _ => station.session.stage == Stage::Pumping,
+                Stage::Powered => !Kind::ServiceDoor.present(station.session.stage),
+                Stage::Cabin => matches!(station.session.stage, Stage::Final | Stage::Won),
+                _ => false,
             },
         };
         *visibility = if show {
@@ -445,13 +494,16 @@ pub fn power(station: Res<Station>, mut signals: Query<(&Signal, &mut Visibility
 }
 
 #[derive(Component)]
+pub struct HunterId(Hunter);
+
+#[derive(Component)]
 pub enum HunterPart {
     Body,
     Arm(f32),
     Leg(f32),
 }
 
-fn prowler(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
+fn prowler(kit: &mut Kit, materials: &mut Assets<StandardMaterial>, id: Hunter) {
     let hide = paint(materials, 0x472632);
     let shell = paint(materials, 0x1b1926);
     let bone = paint(materials, 0xd5af87);
@@ -460,6 +512,7 @@ fn prowler(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
         .commands
         .spawn((
             HunterPart::Body,
+            HunterId(id),
             Transform::default(),
             Visibility::default(),
         ))
@@ -500,6 +553,7 @@ fn prowler(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
                 .commands
                 .spawn((
                     kind,
+                    HunterId(id),
                     Transform::from_xyz(sign * x, height, 0.),
                     Visibility::default(),
                     ChildOf(root),
@@ -530,24 +584,23 @@ fn prowler(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
 pub fn prowl(
     station: Res<Station>,
     time: Res<Time<Fixed>>,
-    mut parts: Query<(&HunterPart, &mut Transform, &mut Visibility)>,
+    mut parts: Query<(&HunterId, &HunterPart, &mut Transform, &mut Visibility)>,
 ) {
-    let enemy = &station.session.prowler;
-    let pos = station
-        .previous_prowler
-        .lerp(enemy.pos, time.overstep_fraction());
-    let stride = if enemy.pos == station.previous_prowler {
-        0.
-    } else {
-        (station.session.tick as f32 * 0.145).sin() * 0.45
-    };
-    for (part, mut transform, mut visibility) in &mut parts {
+    for (id, part, mut transform, mut visibility) in &mut parts {
+        let enemy = station.session.hunter(id.0);
+        let previous = station.previous_prowlers[id.0 as usize];
+        let pos = previous.lerp(enemy.pos, time.overstep_fraction());
+        let stride = if enemy.pos == previous {
+            0.
+        } else {
+            (station.session.tick as f32 * 0.145).sin() * 0.45
+        };
         match part {
             HunterPart::Body => {
                 transform.translation = vec3(pos.x, stride.abs() * 0.065, pos.y);
                 transform.rotation =
                     Quat::from_rotation_y((-enemy.facing.x).atan2(-enemy.facing.y));
-                *visibility = if enemy.hp == 0 {
+                *visibility = if enemy.hp == 0 || !station.session.stage.hunters().contains(&id.0) {
                     Visibility::Hidden
                 } else {
                     Visibility::Inherited

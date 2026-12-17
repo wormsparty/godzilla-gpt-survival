@@ -7,7 +7,7 @@ mod storage;
 
 use bevy::prelude::*;
 use controls::Controls;
-use simulation::{Command, Event, HZ, Interaction, LOCAL, Session, Stage, level::Cache};
+use simulation::{Command, Event, HZ, Hunter, Interaction, LOCAL, Session, Stage, level::Cache};
 
 fn main() {
     App::new()
@@ -41,6 +41,9 @@ fn main() {
                 scene::power,
                 scene::prowl,
                 hud::update,
+                hud::gauge,
+                scene::canal::animate,
+                scene::canal::palette,
             ),
         )
         .run();
@@ -51,13 +54,15 @@ struct Station {
     session: Session,
     checkpoint: Session,
     previous: Vec2,
-    previous_prowler: Vec2,
+    previous_prowlers: [Vec2; Hunter::ALL.len()],
     distance: f32,
     notice: &'static str,
     notice_ticks: u32,
     stats_ticks: u32,
     hurt_ticks: u32,
     hit_ticks: u32,
+    shake: u32,
+    impact: Option<simulation::nef::Danger>,
     sounds: Vec<Event>,
 }
 
@@ -71,7 +76,7 @@ impl Station {
     fn from_checkpoint(session: Session) -> Self {
         Self {
             previous: session.position(LOCAL),
-            previous_prowler: session.prowler.pos,
+            previous_prowlers: Hunter::ALL.map(|id| session.hunter(id).pos),
             checkpoint: session.clone(),
             session,
             distance: 0.,
@@ -80,6 +85,8 @@ impl Station {
             stats_ticks: 4 * HZ,
             hurt_ticks: 0,
             hit_ticks: 0,
+            shake: 0,
+            impact: None,
             sounds: Vec::new(),
         }
     }
@@ -91,11 +98,20 @@ impl Station {
 
     fn react(&mut self, event: Event) {
         self.sounds.push(event);
-        if !matches!(event, Event::Swipe | Event::Growl) {
+        if matches!(
+            event,
+            Event::Used(..)
+                | Event::Hurt(_)
+                | Event::Healed(_)
+                | Event::Fired(..)
+                | Event::Empty(_)
+                | Event::Reloaded(_)
+        ) {
             self.stats_ticks = 3 * HZ;
         }
         match event {
-            Event::Used(_, Interaction::Panel(Stage::Offline)) => {
+            Event::Used(_, Interaction::Panel(Stage::Offline | Stage::Powered))
+            | Event::Checkpoint => {
                 self.checkpoint = self.session.clone();
                 self.notify(if storage::store(&self.checkpoint) {
                     "Point de contrôle enregistré"
@@ -103,8 +119,19 @@ impl Station {
                     "Point de contrôle en mémoire uniquement"
                 });
             }
-            Event::Used(_, Interaction::Search(Cache::Workshop)) => self.notify("+ 3 cartouches"),
-            Event::Used(_, Interaction::Search(Cache::Alley)) => self.notify("+ 1 kit de soins"),
+            Event::Used(_, Interaction::Search(Cache::Workshop | Cache::Turbines)) => {
+                self.notify("+ 3 cartouches")
+            }
+            Event::Used(_, Interaction::Search(Cache::Bridge)) => self.notify("+ 2 cartouches"),
+            Event::Used(_, Interaction::Search(Cache::Alley | Cache::Intake)) => {
+                self.notify("+ 1 kit de soins")
+            }
+            Event::Impact(danger) => {
+                self.shake = HZ / 3;
+                self.impact = Some(danger);
+            }
+            Event::Calm => self.notify("La voie est libre"),
+            Event::Used(_, Interaction::Resonance) => self.notify("Résonance   /   -80 PV"),
             Event::Healed(_) => self.notify("Soin appliqué"),
             Event::Hurt(_) => {
                 self.hurt_ticks = HZ / 2;
@@ -112,10 +139,11 @@ impl Station {
             }
             Event::Fired(_, true) => {
                 self.hit_ticks = HZ / 6;
-                if self.session.prowler.hp == 0 {
-                    self.notify("Rôdeur neutralisé");
+                if self.session.stage == Stage::Crossing {
+                    self.notify("Membrane blessée");
                 }
             }
+            Event::Neutralized(_) => self.notify("Rôdeur neutralisé"),
             Event::Empty(_) => self.notify("Chargeur vide"),
             _ => {}
         }
@@ -143,14 +171,15 @@ fn simulate(mut station: ResMut<Station>, mut controls: ResMut<Controls>) {
         return;
     }
     station.previous = station.session.position(LOCAL);
-    station.previous_prowler = station.session.prowler.pos;
-    if dead || station.session.stage == Stage::Pumping {
+    station.previous_prowlers = Hunter::ALL.map(|id| station.session.hunter(id).pos);
+    if dead {
         return;
     }
     station.stats_ticks = station.stats_ticks.saturating_sub(1);
     station.notice_ticks = station.notice_ticks.saturating_sub(1);
     station.hurt_ticks = station.hurt_ticks.saturating_sub(1);
     station.hit_ticks = station.hit_ticks.saturating_sub(1);
+    station.shake = station.shake.saturating_sub(1);
     let tick = station.session.tick;
     let events = station.session.advance(&[Command {
         player: LOCAL,
@@ -258,7 +287,10 @@ mod tests {
         let station = world.resource::<Station>();
         assert_eq!(station.session, checkpoint);
         assert_eq!(station.previous, checkpoint.position(LOCAL));
-        assert_eq!(station.previous_prowler, checkpoint.prowler.pos);
+        assert_eq!(
+            station.previous_prowlers,
+            Hunter::ALL.map(|id| checkpoint.hunter(id).pos)
+        );
         assert!(station.sounds.is_empty());
     }
 }

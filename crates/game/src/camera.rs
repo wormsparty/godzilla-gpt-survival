@@ -66,9 +66,17 @@ pub fn follow(
     let rotation = yaw * Quat::from_rotation_x(controls.pitch);
     let aiming = controls.input.aiming;
     let offset = camera_offset(pivot, rotation, aiming, station.session.stage);
-    *camera.0 = Transform::from_translation(pivot + offset).with_rotation(rotation);
+    let heat = station.session.nef.intensity(station.session.stage);
+    let shake = if aiming || !controls.shake_enabled {
+        0.
+    } else {
+        station.shake as f32 * 0.00065
+    };
+    let roll = shake * (station.shake as f32 * 1.83).sin();
+    *camera.0 = Transform::from_translation(pivot + offset)
+        .with_rotation(rotation * Quat::from_rotation_z(roll));
     if let Projection::Perspective(p) = &mut *camera.1 {
-        p.fov = if aiming { 0.73 } else { 1.03 };
+        p.fov = if aiming { 0.73 } else { 1.03 + heat * 0.17 };
         p.near = 0.035;
     }
     *body.0 = Transform::from_translation(feet).with_rotation(yaw);

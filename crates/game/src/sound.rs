@@ -1,17 +1,19 @@
 // Original mono effects, synthesized without external assets.
-use crate::Station;
+use crate::{Controls, Station};
 use bevy::{
-    audio::{AddAudioSource, ChannelCount, SampleRate, Source, SpatialScale},
+    audio::{AddAudioSource, ChannelCount, SampleRate, Source, SpatialScale, Volume},
     prelude::*,
 };
-use simulation::Event;
-use std::{f32::consts::TAU, time::Duration};
+use simulation::{Event, Interaction, LOCAL, Stage};
+use std::{f32::consts::TAU, sync::Arc, time::Duration};
 
 pub struct Effects;
 
 impl Plugin for Effects {
     fn build(&self, app: &mut App) {
-        app.add_audio_source::<Effect>().add_systems(Update, play);
+        app.add_audio_source::<Effect>()
+            .add_systems(Startup, preload)
+            .add_systems(Update, (play, mix));
     }
 }
 
@@ -20,6 +22,7 @@ struct Effect {
     hz: f32,
     grit: f32,
     seconds: f32,
+    samples: Option<Arc<[f32]>>,
 }
 
 impl Decodable for Effect {
@@ -44,6 +47,11 @@ const RATE: u32 = 24000;
 impl Iterator for Wave {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
+        if let Some(clip) = &self.effect.samples {
+            let sample = clip.get(self.index as usize).copied();
+            self.index += 1;
+            return sample;
+        }
         let t = self.index as f32 / RATE as f32;
         let u = t / self.effect.seconds;
         if u >= 1. {
@@ -89,25 +97,148 @@ fn play(
             commands.entity(id).despawn();
         }
     }
-    let pos = station.session.prowler.pos;
+    let station = &mut *station;
     for event in station.sounds.drain(..) {
         let (hz, grit, seconds) = match event {
-            Event::Growl => (109., 0.08, 1.1),
-            Event::Swipe => (240., 0.32, 0.55),
+            Event::Checkpoint | Event::Calm => continue,
+            Event::Neutralized(_) => continue,
+            Event::Omen => (61., 0.02, 2.8),
+            Event::Reveal => (48., 0.24, 2.1),
+            Event::Warning(_) => (136., 0.18, 2.6),
+            Event::Impact(_) => (67., 1.1, 1.25),
+            Event::Fall => (54., 0.64, 3.7),
+            Event::Used(_, Interaction::Resonance) => (315., 0.1, 1.8),
+            Event::Growl(_) => (109., 0.08, 1.1),
+            Event::Swipe(_) => (240., 0.32, 0.55),
             Event::Hurt(_) => (77., 0.45, 0.42),
             Event::Fired(_, _) => (155., 1.35, 0.28),
             Event::Empty(_) => (750., 0.28, 0.055),
             Event::Reloaded(_) => (570., 0.5, 0.16),
             Event::Healed(_) | Event::Used(_, _) => (640., 0.02, 0.25),
         };
-        let spatial = matches!(event, Event::Growl | Event::Swipe);
+        let source = match event {
+            Event::Growl(id) | Event::Swipe(id) => Some(station.session.hunter(id).pos),
+            _ => None,
+        };
+        let pos = source.unwrap_or_default();
         commands.spawn((
-            AudioPlayer(audio.add(Effect { hz, grit, seconds })),
+            AudioPlayer(audio.add(Effect {
+                hz,
+                grit,
+                seconds,
+                samples: None,
+            })),
             PlaybackSettings::ONCE
-                .with_spatial(spatial)
+                .with_spatial(source.is_some())
                 .with_spatial_scale(SpatialScale::new(0.23)),
             Transform::from_xyz(pos.x, 1.4, pos.y),
             Lifetime(Timer::from_seconds(seconds + 0.3, TimerMode::Once)),
+        ));
+    }
+}
+
+#[derive(Resource)]
+struct Tracks {
+    fan: Handle<Effect>,
+    pulse: Handle<Effect>,
+}
+
+#[derive(Component)]
+struct Loop(bool);
+
+fn preload(mut commands: Commands, mut audio: ResMut<Assets<Effect>>) {
+    let mut clip = |samples: Vec<f32>| {
+        audio.add(Effect {
+            hz: 0.,
+            grit: 0.,
+            seconds: samples.len() as f32 / RATE as f32,
+            samples: Some(samples.into()),
+        })
+    };
+    let fan = clip(
+        (0..RATE * 4)
+            .map(|i| {
+                let t = i as f32 / RATE as f32 * TAU;
+                0.037 * (56. * t + 0.27 * (t * 0.5).sin()).sin()
+                    + 0.012 * (119. * t).sin()
+                    + 0.009 * (247. * t).sin()
+            })
+            .collect(),
+    );
+    // Eight bars at 125 BPM. The half-beat bass and high arpeggio share a
+    // minor progression, with extra offbeat hats in the second half.
+    const BEAT: u32 = RATE * 60 / 125;
+    let pulse = clip(
+        (0..32 * BEAT)
+            .map(|i| {
+                let beat = i / BEAT;
+                let t = (i % BEAT) as f32 / RATE as f32;
+                let u = (i % (BEAT / 2)) as f32 / RATE as f32;
+                let v = (i % (BEAT / 4)) as f32 / RATE as f32;
+                let root = [55., 43.654, 65.406, 48.999][(beat / 8) as usize];
+                let pitch = [2., 3., 4., 4.757, 6., 4., 3., 2.][((i / (BEAT / 2)) % 8) as usize];
+                let bass = (TAU * root * u).sin() + 0.32 * (TAU * root * 2. * u).sin();
+                let lead = (TAU * root * pitch * u).sin() * (10. * u).min(1.);
+                let kick = (TAU * (45. * t + 1.6 * (1. - (-35. * t).exp()))).sin();
+                let grit =
+                    i.wrapping_mul(2654435761).rotate_left(11) as f32 / u32::MAX as f32 - 0.5;
+                let hat = if beat >= 16 { v } else { u };
+                let snare = if beat % 2 == 1 {
+                    0.26 * (-19. * t).exp()
+                } else {
+                    0.
+                };
+                0.18 * bass * (-9. * u).exp()
+                    + 0.11 * lead * (-11. * u).exp()
+                    + 0.3 * kick * (-17. * t).exp()
+                    + grit * (snare + 0.14 * (-67. * hat).exp())
+            })
+            .collect(),
+    );
+    commands.insert_resource(Tracks { fan, pulse });
+}
+
+fn mix(
+    mut commands: Commands,
+    station: Res<Station>,
+    controls: Res<Controls>,
+    tracks: Res<Tracks>,
+    mut loops: Query<(Entity, &Loop, Option<&mut AudioSink>)>,
+) {
+    let s = &station.session;
+    let heat = s.nef.intensity(s.stage);
+    let music = heat > 0. && s.stage != Stage::Won;
+    let silence =
+        s.stage == Stage::Won || (s.stage == Stage::Crossing && !music) || s.player(LOCAL).hp == 0;
+    let paused = !controls.captured || controls.binding.is_some();
+    let gain = if s.nef.warning(s.stage).is_some() {
+        0.28
+    } else {
+        1.
+    };
+    let volume = Volume::Linear(if music { heat * gain } else { 1. });
+    let mut active = false;
+    for (id, track, sink) in &mut loops {
+        if silence || track.0 != music {
+            commands.entity(id).despawn();
+        } else {
+            active = true;
+            if let Some(mut sink) = sink {
+                sink.set_volume(volume);
+                if paused {
+                    sink.pause();
+                } else {
+                    sink.play();
+                }
+            }
+        }
+    }
+    if !silence && !paused && !active {
+        let clip = if music { &tracks.pulse } else { &tracks.fan };
+        commands.spawn((
+            Loop(music),
+            AudioPlayer(clip.clone()),
+            PlaybackSettings::LOOP.with_volume(volume),
         ));
     }
 }

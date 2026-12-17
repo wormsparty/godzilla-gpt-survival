@@ -215,7 +215,7 @@ fn wall_blocks_sight_and_bullets_but_noise_prompts_a_search() {
 fn leaving_the_attack_arc_before_impact_prevents_damage() {
     let mut s = start(false);
     s.players.get_mut(&LOCAL).unwrap().pos = s.prowler.pos + Vec2::Y;
-    assert!(s.advance(&[]).contains(&Event::Swipe));
+    assert!(s.advance(&[]).contains(&Event::Swipe(Hunter::Alley)));
     assert_eq!(s.prowler.behaviour, Behaviour::Chase);
     for _ in 0..s.prowler.windup {
         step(
@@ -234,3 +234,6 @@ fn leaving_the_attack_arc_before_impact_prevents_damage() {
     }
     assert_eq!(s.prowler.behaviour, Behaviour::Patrol);
 }
+
+#[path = "prototype_tests.rs"]
+mod prototype_tests;

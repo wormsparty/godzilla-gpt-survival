@@ -1,16 +1,27 @@
 use crate::{Controls, Station, controls::ACTIONS};
 use bevy::prelude::*;
-use simulation::{Behaviour, Interaction, LOCAL, Stage, level::Cache};
+use simulation::{
+    Behaviour, Interaction, LOCAL, Stage,
+    level::Cache,
+    nef::{Danger, REVEAL},
+};
 
 #[derive(Component)]
 pub enum Label {
+    Area,
     Objective,
     Help,
     Stats,
     Feedback,
 }
 
-pub fn spawn(mut commands: Commands) {
+pub fn spawn(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
+    // Bevy's embedded subset omits the French accents and apostrophe.
+    let font = include_bytes!("../../../assets/fonts/LiberationMono-Bold.ttf");
+    fonts
+        .insert(AssetId::default(), Font::from_bytes(font.to_vec()))
+        .unwrap();
+    instruments(&mut commands);
     let slate = BackgroundColor(Color::srgba(0.025, 0.06, 0.08, 0.89));
     let gold = Color::srgb_u8(255, 198, 89);
     commands.spawn((
@@ -64,7 +75,8 @@ pub fn spawn(mut commands: Commands) {
         slate,
         children![
             (
-                Text::new("07  /  STATION DE POMPAGE"),
+                Label::Area,
+                Text::default(),
                 TextColor(gold),
                 TextFont::from_font_size(13.)
             ),
@@ -125,11 +137,38 @@ pub fn update(
     let session = &station.session;
     let stage = session.stage;
     let p = session.player(LOCAL);
-    let enemy = &session.prowler;
+    let enemies = stage
+        .hunters()
+        .iter()
+        .map(|&id| session.hunter(id))
+        .filter(|e| e.hp > 0);
+    let attacking = enemies.clone().any(|e| e.windup > 0);
+    let chasing = enemies.clone().any(|e| e.behaviour == Behaviour::Chase);
+    let investigating = enemies
+        .clone()
+        .any(|e| e.behaviour == Behaviour::Investigate);
+    let n = &session.nef;
+    let warning = n.warning(stage);
+    let area = match stage {
+        Stage::Offline | Stage::Powered => "07  /  STATION DE POMPAGE",
+        Stage::Approach | Stage::Crossing | Stage::Cleared => "09  /  PASSERELLE",
+        Stage::Cabin | Stage::Final | Stage::Won => "10  /  CALE SÈCHE",
+        _ => "08  /  HALLE DES TURBINES",
+    };
     let objective = match stage {
         Stage::Offline => "Ouvrir le sas au tableau jaune",
         Stage::Powered => "Relancer les pompes au fond de la ruelle",
-        Stage::Pumping => "Pompes en marche",
+        Stage::Pumping if p.pos.y > -20. => "Porte de service à gauche des pompes",
+        Stage::Pumping => "Traverser la halle et rejoindre la passerelle",
+        Stage::Approach => "Traverser le canal",
+        Stage::Crossing if n.elapsed < REVEAL => "Traverser le canal",
+        Stage::Crossing if p.pos.y < -107. => "À couvert   /   Sas sous pression",
+        Stage::Crossing => "Gagner l’abri au bout de la ligne verte",
+        Stage::Cleared => "Entrer dans la cabine de la cale",
+        Stage::Cabin => "Final de test   /   Fermer les portes",
+        Stage::Final if n.open(stage) => "Viser la membrane ou activer une borne",
+        Stage::Final => "Éviter la zone rayée",
+        Stage::Won => "La Nef est tombée",
     };
     let key = |i: usize| match controls.keys[i] {
         KeyCode::ShiftLeft => "Maj".to_string(),
@@ -151,14 +190,19 @@ pub fn update(
         format!("Cliquer pour jouer    /    {movement}    /    F2  Configurer")
     } else if p.hp == 0 {
         format!("[ {} ]  Reprendre au point de contrôle", key(5))
-    } else if stage == Stage::Pumping {
-        "Fin du parcours    /    F9  Rejouer depuis le sas    /    F4  Recommencer".into()
+    } else if stage == Stage::Won {
+        "Fin du prototype    /    F9  Rejouer le final    /    F4  Recommencer".into()
     } else if let Some(action) = session.interaction(LOCAL) {
         let prompt = match action {
             Interaction::Panel(Stage::Offline) => "Mettre sous tension",
-            Interaction::Panel(_) => "Relancer les pompes",
-            Interaction::Search(Cache::Workshop) => "Fouiller la caisse de munitions",
-            Interaction::Search(Cache::Alley) => "Fouiller la trousse médicale",
+            Interaction::Panel(Stage::Powered) => "Relancer les pompes",
+            Interaction::Panel(Stage::Cabin) => "Fermer les portes de la cale",
+            Interaction::Panel(_) => "Activer le tableau",
+            Interaction::Resonance => "Déclencher la résonance",
+            Interaction::Search(Cache::Workshop | Cache::Turbines | Cache::Bridge) => {
+                "Fouiller la caisse de munitions"
+            }
+            Interaction::Search(Cache::Alley | Cache::Intake) => "Fouiller la trousse médicale",
         };
         format!("[ {} ]  {prompt}", key(5))
     } else if controls.inventory {
@@ -181,26 +225,53 @@ pub fn update(
             key(10)
         )
     };
-    let danger = stage == Stage::Powered && enemy.hp > 0;
+    let danger = enemies.count() > 0;
     let feedback = if p.hp == 0 {
         "Vous avez succombé"
-    } else if stage == Stage::Pumping {
+    } else if stage == Stage::Won {
         ""
-    } else if danger && enemy.windup > 0 {
+    } else if let Some((danger, _)) = warning {
+        match danger {
+            Danger::Rear if danger.contains(p.pos) => "Rupture !   /   Courez vers l’abri",
+            Danger::Deck if danger.contains(p.pos) => "Impact !   /   Rejoignez la ligne verte",
+            Danger::West | Danger::East if danger.contains(p.pos) => {
+                "Impact !   /   Changez de côté"
+            }
+            Danger::Wave if danger.contains(p.pos) => "Vague !   /   Reculez vers la porte",
+            _ => "Hors de la zone d’impact",
+        }
+    } else if attacking {
         "Attaque imminente   /   Reculez !"
     } else if station.hurt_ticks > 0 {
         "Blessure   /   -35 PV"
     } else if p.reloading > 0 {
         "Rechargement..."
-    } else if station.hit_ticks > 0 && enemy.hp > 0 {
+    } else if station.hit_ticks > 0 && (danger || stage == Stage::Final) {
         "Touché"
     } else if station.notice_ticks > 0 {
         station.notice
-    } else if danger && enemy.behaviour == Behaviour::Chase {
+    } else if stage == Stage::Crossing && n.open(stage) {
+        if n.can_aim(stage, p.pos) {
+            "Visez la membrane lumineuse"
+        } else if p.pos.y < -92. {
+            "Angle de tir en arrière sur le marquage jaune"
+        } else {
+            "Angle de tir possible sur le marquage jaune à droite"
+        }
+    } else if stage == Stage::Crossing
+        && p.pos.y < -107.
+        && !session.searched.contains(&Cache::Bridge)
+    {
+        "Caisse de munitions sur la passerelle exposée"
+    } else if stage == Stage::Final && n.open(stage) && n.cooldown == 0 {
+        "Résonance prête   /   Approchez d’une borne latérale"
+    } else if chasing {
         "Le rôdeur vous poursuit"
-    } else if danger && enemy.behaviour == Behaviour::Investigate {
+    } else if investigating {
         "Le rôdeur a entendu un bruit"
-    } else if danger && p.pos.y > -7. {
+    } else if stage == Stage::Pumping && (-26. ..-20.).contains(&p.pos.y) {
+        "Marchez à couvert   /   Les rôdeurs entendent la course"
+    } else if stage == Stage::Powered && danger && p.pos.y > -7. {
         "Suivez la ligne verte au pas pour contourner la ruelle"
     } else {
         ""
@@ -210,7 +281,7 @@ pub fn update(
         || station.stats_ticks > 0
         || p.reloading > 0
         || p.hp <= 30
-        || stage == Stage::Pumping
+        || stage == Stage::Final
     {
         format!(
             "{} PV    /    {} kit(s)\nRive-4    {} + {} en réserve",
@@ -221,11 +292,16 @@ pub fn update(
     };
     for (label, mut text, mut node, mut color) in &mut labels {
         let line = match label {
+            Label::Area => area,
             Label::Objective => objective,
             Label::Help => &help,
             Label::Stats => &stats,
             Label::Feedback => {
-                color.0 = if station.hurt_ticks > 0 || enemy.windup > 0 || p.hp == 0 {
+                color.0 = if station.hurt_ticks > 0
+                    || attacking
+                    || p.hp == 0
+                    || warning.is_some_and(|(d, _)| d.contains(p.pos))
+                {
                     Color::srgb_u8(255, 125, 101)
                 } else {
                     Color::WHITE
@@ -242,4 +318,59 @@ pub fn update(
             text.0 = line.to_owned();
         }
     }
+}
+
+#[derive(Component)]
+pub struct Gauge;
+
+#[derive(Component)]
+pub struct LifeText;
+
+fn instruments(commands: &mut Commands) {
+    let navy = BackgroundColor(Color::srgb_u8(10, 23, 30));
+    commands.spawn((
+        Gauge,
+        Node {
+            position_type: PositionType::Absolute,
+            left: percent(35),
+            width: percent(30),
+            bottom: percent(16),
+            height: px(23),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        navy,
+        children![
+            (
+                LifeBar,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(0),
+                    height: percent(100),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb_u8(165, 55, 31))
+            ),
+            (LifeText, Text::default(), TextFont::from_font_size(15.))
+        ],
+    ));
+}
+
+#[derive(Component)]
+pub struct LifeBar;
+
+pub fn gauge(
+    station: Res<Station>,
+    mut panel: Single<&mut Node, With<Gauge>>,
+    mut bar: Single<&mut Node, (With<LifeBar>, Without<Gauge>)>,
+    mut text: Single<&mut Text, With<LifeText>>,
+) {
+    let n = &station.session.nef;
+    panel.display = if station.session.stage == Stage::Final {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    bar.width = percent(n.hp as f32 * 100. / simulation::nef::MAX_LIFE as f32);
+    text.0 = format!("LA NEF    {} / {} PV", n.hp, n.initial);
 }
