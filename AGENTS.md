@@ -2,14 +2,14 @@
 
 ## Cadre à respecter
 
-Ce document guide la future implémentation. Commencer par le jalon 1 lors de la première demande de développement. Garder chaque jalon jouable et mettre à jour le plan lorsque des décisions sont validées.
+Le jalon 1 est implémenté. Poursuivre avec le jalon 2 lors de la prochaine demande de développement. Garder chaque jalon jouable et mettre à jour le plan lorsque des décisions sont validées.
 
 - **Première livraison** — Jeu solo sur ordinateur, en Rust, en 3D temps réel, à la troisième personne avec caméra à l'épaule.
 - **Durée retenue** — Viser 30 à 45 minutes pour une première partie complète, dans un quartier dense avec un affrontement final. Le prototype sera plus court.
 - **Mise en scène retenue** — Scénariser toutes les apparitions du géant. Le joueur ignore quand il reviendra. Aucun tirage aléatoire ni minuteur global ne déclenche son retour.
 - **Expérience** — Incarner une femme adulte aux cheveux longs, compétente et vulnérable. Faire ressentir le prix de chaque munition et de chaque soin, puis bouleverser le rythme dès que le géant surgit. Garder un ton grave, même au sommet de l'action.
 - **Objectif** — Survivre aux rencontres, affaiblir éventuellement le géant à chacune d'elles et le tuer dans le face-à-face final.
-- **Évolutions prévues** — Préserver la possibilité de compiler en WebAssembly et de jouer en coopération P2P. Reporter le client Web et le multijoueur à des versions ultérieures.
+- **Évolutions prévues** — Publier le prototype Web sur GitHub Pages via la CI. Préserver la possibilité de jouer en coopération P2P pour une version ultérieure.
 
 Le décor, les noms, le moteur et les valeurs d'équilibrage ci-dessous sont des propositions de départ. Les éprouver en jeu. Créer des personnages, des lieux, des sons et des modèles originaux. Garder de la référence illustrée uniquement les principes d'ombrage décrits plus bas.
 
@@ -69,9 +69,9 @@ Conserver ici la direction artistique pour pouvoir travailler sans le fichier de
 - Vérifier sur une même scène animée le visage, les mèches longues, le rôdeur, les abris et la membrane sous les deux éclairages. Prévoir un rendu allégé sans trame. Garder les zones sûres et les impacts lisibles en niveaux de gris.
 - Piloter musique, lumière et caméra depuis les mêmes événements de rencontre. Précharger les pistes avant le déclencheur. Atténuer la musique pendant les signaux critiques. Les indices visuels doivent suffire pour survivre sans son.
 
-## Architecture Rust proposée
+## Architecture Rust
 
-Partir sur **Bevy**, avec deux paquets dans un espace de travail Cargo. Fixer une version stable cohérente au premier jalon et conserver `Cargo.lock`. Limiter les dépendances et vérifier leur compatibilité avec les cibles prévues avant adoption.
+Utiliser **Bevy 0.20.1** avec deux paquets dans un espace de travail Cargo. Conserver `Cargo.lock`. Limiter les dépendances et vérifier leur compatibilité avec les cibles prévues avant adoption.
 
 | Emplacement prévu | Responsabilité |
 | --- | --- |
@@ -83,13 +83,13 @@ Partir sur **Bevy**, avec deux paquets dans un espace de travail Cargo. Fixer un
 
 **Préparer la coopération.** En solo, l'instance locale valide toutes les commandes. Conserver santé et inventaire par `PlayerId`, progression et géant au niveau de la session. Employer des identifiants stables pour les objets et rencontres. Tester deux joueurs simulés qui réclament le même objet au même pas. Une seule attribution doit réussir. Plus tard, un pair hôte validera les commandes et diffusera l'état partagé et les événements numérotés. Reporter le transport réseau, la connexion entre pairs et la compensation de latence.
 
-**Préparer le Web.** Isoler le stockage, l'horloge système et les entrées propres au bureau. Utiliser le chargement asynchrone des ressources. Éviter de rendre obligatoires les threads natifs ou des effets GPU avancés. Séparer les dépendances natives par cible. Dès le premier jalon, vérifier la compilation de la simulation vers `wasm32-unknown-unknown`. Étendre ce contrôle au paquet de jeu dès l'intégration du rendu, sans livrer de page Web. Ce contrôle laisse à valider ultérieurement les shaders, la mémoire et l'audio en navigateur.
+**Préparer le Web.** Isoler le stockage, l'horloge système et les entrées propres au bureau. Utiliser le chargement asynchrone des ressources. Éviter de rendre obligatoires les threads natifs ou des effets GPU avancés. Séparer les dépendances natives par cible. Le jeu utilise WebGL 2 dans le navigateur. Le workflow `.github/workflows/pages.yml` assemble la page et publie le jeu depuis `main`. La compilation seule ne valide ni les shaders, ni la mémoire, ni les commandes dans le navigateur.
 
 Repères techniques pour l'implémentation future — [pas fixe et interpolation dans Bevy](https://bevy.org/examples/movement/physics-in-fixed-timestep/), [matériau personnalisé et quantification de la lumière](https://bevy.org/examples/shaders/extended-material/).
 
 ## Jalons et critères de validation
 
-1. **Socle jouable.** Créer l'espace Cargo et une pièce en volumes simples reliée à une ruelle. Intégrer déplacement, caméra, collisions et interaction. Vérifier que la visée reste libre en angle fermé et que les déplacements restent cohérents à différentes fréquences d'affichage.
+1. **Socle jouable (implémenté).** Créer l'espace Cargo et une pièce en volumes simples reliée à une ruelle. Intégrer déplacement, caméra, collisions et interaction. Vérifier que la visée reste libre en angle fermé et que les déplacements restent cohérents à différentes fréquences d'affichage.
 2. **Boucle de survie.** Ajouter le rôdeur, la fouille, les consommables, les blessures et la reprise au point de contrôle. Valider deux parcours du même lieu, en évitant l'ennemi puis en le combattant. Vérifier les stocks après reprise.
 3. **Prototype de 8 à 12 minutes.** Relier la station à la passerelle. Intégrer la première irruption avec géant animé provisoire, changement de rendu, musique synchronisée et retrait. Ajouter un accès de test au final simplifié. Vérifier qu'une fuite comme une prise de risque permettent de progresser et que les PV du final diffèrent effectivement.
 4. **Quartier complet.** Construire le marché, le retour au canal, l'écluse et la cale. Intégrer les deux autres apparitions et le combat final. Tester le trajet aller-retour, les déclencheurs franchis plusieurs fois, les morts en pleine séquence et une victoire sans ressources à l'entrée du final.
@@ -97,6 +97,8 @@ Repères techniques pour l'implémentation future — [pas fixe et interpolation
 
 ### Vérifications à conserver
 
-À partir de la création du projet, exécuter `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` et `cargo test --workspace`. Vérifier la portabilité avec `cargo check -p simulation --target wasm32-unknown-unknown`, puis l'équivalent pour `game`. Tester la version bureau avec `cargo run --release -p game`.
+**WASM exclusivement en CI.** Ne jamais compiler le WebAssembly en local, y compris pour une vérification avec `cargo check`. Seul GitHub Actions vérifie la simulation et compile le jeu pour `wasm32-unknown-unknown`. Consulter les résultats de la CI pour cette cible.
+
+En local, exécuter `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` et `cargo test --workspace`. Tester la version bureau avec `cargo run --release -p game`.
 
 Automatiser en priorité les trois calculs de PV ci-dessus, les déclencheurs hors ordre ou répétés, le retour au calme, la restauration d'une sauvegarde et les interactions simultanées. Pour chaque jalon, consigner les essais effectués, les limites observées et les réglages restant à valider.

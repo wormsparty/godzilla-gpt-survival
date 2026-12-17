@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Les Écluses | Station de pompage</title>
+  <style>
+    body { margin: 0; background: #09171e; color: #fff4dd; font: 16px/1.6 monospace; }
+    main { position: fixed; inset: 0; overflow: hidden; }
+    canvas { display: block; width: 100%; height: 100%; outline: none; }
+    #status { position: absolute; inset: 0; align-content: center; padding: 8vw; background: #09171e; }
+    h1 { color: #ffc659; font-size: clamp(1.5rem, 5vw, 3rem); margin: 0; }
+    small { text-transform: uppercase; letter-spacing: .15em; }
+  </style>
+</head>
+<body>
+  <main>
+    <canvas id="game" tabindex="0" aria-label="Les Écluses, jeu au clavier et à la souris"></canvas>
+    <section id="status" role="status">
+      <small>07 / Station de pompage</small>
+      <h1>Les Écluses</h1>
+      <p>Chargement du jeu…</p>
+      <noscript>Activez JavaScript pour jouer.</noscript>
+    </section>
+  </main>
+  <script type="module">
+    const canvas = document.querySelector("#game");
+    const status = document.querySelector("#status");
+    function report(message, error) {
+      console.error(error);
+      status.querySelector("p").textContent = message;
+      status.hidden = false;
+    }
+
+    canvas.addEventListener("contextmenu", event => event.preventDefault());
+    canvas.addEventListener("click", async () => {
+      canvas.focus();
+      if (document.pointerLockElement === canvas) return;
+      try {
+        await canvas.requestPointerLock();
+      } catch (error) {
+        console.warn(error);
+      }
+    });
+
+    try {
+      if (!document.createElement("canvas").getContext("webgl2")) {
+        throw new Error("WebGL 2 indisponible");
+      }
+      const { default: init } = await import("./game.js");
+      await init();
+      status.hidden = true;
+    } catch (error) {
+      report("Chargement impossible. Vérifiez votre connexion et la prise en charge de WebGL 2, puis rechargez la page.", error);
+    }
+  </script>
+</body>
+</html>
