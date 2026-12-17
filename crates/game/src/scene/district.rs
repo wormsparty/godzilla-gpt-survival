@@ -1,4 +1,5 @@
-//! The same green route runs through the stalls in both directions.
+use crate::ink::Surface;
+// The same green route runs through the stalls in both directions.
 use super::{Kit, Paint, canal::Motion, glow, paint};
 use bevy::{asset::RenderAssetUsages, prelude::*, render::render_resource::PrimitiveTopology};
 use simulation::level::elevation;
@@ -15,7 +16,7 @@ fn trail(kit: &mut Kit, color: &Paint, path: &[(f32, f32)]) {
     }
 }
 
-pub(super) fn stall(kit: &mut Kit, materials: &mut Assets<StandardMaterial>, p: Vec3, size: Vec3) {
+pub(super) fn stall(kit: &mut Kit, materials: &mut Assets<Surface>, p: Vec3, size: Vec3) {
     let wood = paint(materials, 0x684944);
     let canvas = paint(materials, if p.x < 0. { 0xac4636 } else { 0x1c726e });
     let linen = paint(materials, 0xf4cc90);
@@ -47,7 +48,7 @@ pub(super) fn stall(kit: &mut Kit, materials: &mut Assets<StandardMaterial>, p: 
 
 pub(super) fn shelter(
     kit: &mut Kit,
-    materials: &mut Assets<StandardMaterial>,
+    materials: &mut Assets<Surface>,
     p: Vec3,
     size: Vec3,
     index: u8,
@@ -98,11 +99,7 @@ fn gallery() -> Mesh {
     mesh
 }
 
-pub(super) fn build(
-    kit: &mut Kit,
-    materials: &mut Assets<StandardMaterial>,
-    meshes: &mut Assets<Mesh>,
-) {
+pub(super) fn build(kit: &mut Kit, materials: &mut Assets<Surface>, meshes: &mut Assets<Mesh>) {
     let jade = glow(materials, 0.07, 2.7, 1.45);
     let orange = glow(materials, 4., 1.2, 0.045);
     let ivory = glow(materials, 3.5, 3.1, 2.2);

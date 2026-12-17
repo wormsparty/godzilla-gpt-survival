@@ -1,53 +1,78 @@
+#[cfg(not(target_arch = "wasm32"))]
+mod benchmark;
 mod camera;
 mod controls;
 mod hud;
+mod ink;
 mod scene;
 mod sound;
 mod storage;
+mod trial;
 
 use bevy::prelude::*;
 use controls::Controls;
 use simulation::{Command, Event, HZ, Hunter, Interaction, LOCAL, Session, Stage, level::Supply};
 
 fn main() {
-    let session = storage::load().unwrap_or_default();
-    let mut controls = Controls::default();
-    controls.reset_view(session.stage);
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Les Écluses | Station de pompage".into(),
-                resolution: (1152, 648).into(),
-                canvas: Some("#game".into()),
-                fit_canvas_to_parent: true,
-                ..default()
-            }),
-            ..default()
-        }))
-        .insert_resource(Time::<Fixed>::from_hz(HZ.into()))
-        .insert_resource(Station::from_checkpoint(session))
-        .add_plugins(sound::Effects)
-        .insert_resource(controls)
-        .add_systems(Startup, (scene::build, camera::spawn, hud::spawn))
-        .add_systems(
-            RunFixedMainLoop,
-            controls::sample.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
-        )
-        .add_systems(FixedUpdate, simulate)
-        .add_systems(
-            Update,
-            (
-                camera::follow,
-                scene::animate,
-                scene::power,
-                scene::prowl,
-                hud::update,
-                hud::gauge,
-                scene::canal::animate,
-                scene::canal::palette,
-            ),
-        )
-        .run();
+    let mut app = App::new();
+    let mut window = Window {
+        title: "Les Écluses | Station de pompage".into(),
+        resolution: (1152, 648).into(),
+        canvas: Some("#game".into()),
+        fit_canvas_to_parent: true,
+        ..default()
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let measure = std::env::args_os().any(|arg| arg == "--benchmark");
+    #[cfg(target_arch = "wasm32")]
+    let measure = false;
+    if measure {
+        #[cfg(not(target_arch = "wasm32"))]
+        benchmark::configure(&mut app, &mut window);
+    } else {
+        #[cfg(not(target_arch = "wasm32"))]
+        let trial = std::env::args_os().any(|arg| arg == "--essai");
+        #[cfg(target_arch = "wasm32")]
+        let trial = false;
+        let session = if trial {
+            app.init_resource::<trial::Trial>();
+            Session::default()
+        } else {
+            storage::load().unwrap_or_default()
+        };
+        let mut controls = Controls::default();
+        controls.settings = storage::settings();
+        controls.reset_view(session.stage);
+        app.insert_resource(Station::from_checkpoint(session))
+            .insert_resource(controls)
+            .add_systems(
+                RunFixedMainLoop,
+                controls::sample.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+            );
+    }
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(window),
+        ..default()
+    }))
+    .insert_resource(Time::<Fixed>::from_hz(HZ.into()))
+    .add_plugins((ink::plugin, sound::Effects))
+    .add_systems(Startup, (scene::build, camera::spawn, hud::spawn))
+    .add_systems(FixedUpdate, simulate)
+    .add_systems(
+        Update,
+        (
+            camera::follow,
+            scene::animate,
+            scene::power,
+            scene::prowl,
+            hud::update,
+            hud::menu,
+            hud::gauge,
+            scene::canal::animate,
+            scene::canal::palette,
+        ),
+    )
+    .run();
 }
 
 #[derive(Resource)]
@@ -97,7 +122,7 @@ impl Station {
         self.notice_ticks = 2 * HZ;
     }
 
-    fn react(&mut self, event: Event) {
+    fn react(&mut self, event: Event, persist: bool) {
         self.sounds.push(event);
         if matches!(
             event,
@@ -114,7 +139,7 @@ impl Station {
             Event::Used(_, Interaction::Panel(Stage::Offline | Stage::Powered))
             | Event::Checkpoint => {
                 self.checkpoint = self.session.clone();
-                self.notify(if storage::store(&self.checkpoint) {
+                self.notify(if persist && storage::store(&self.checkpoint) {
                     "Point de contrôle enregistré"
                 } else {
                     "Point de contrôle en mémoire uniquement"
@@ -150,13 +175,22 @@ impl Station {
     }
 }
 
-fn simulate(mut station: ResMut<Station>, mut controls: ResMut<Controls>) {
-    if !controls.captured || controls.binding.is_some() {
+fn simulate(
+    mut station: ResMut<Station>,
+    mut controls: ResMut<Controls>,
+    mut trial: Option<ResMut<trial::Trial>>,
+) {
+    if !controls.playing() {
+        // Freeze interpolation too, even when pausing between two moving steps.
+        station.previous = station.session.position(LOCAL);
+        station.previous_prowlers = Hunter::ALL.map(|id| station.session.hunter(id).pos);
         return;
     }
     if controls.restart {
         *station = Station::default();
-        if !storage::store(&station.checkpoint) {
+        if let Some(trial) = trial.as_deref_mut() {
+            *trial = default();
+        } else if !storage::store(&station.checkpoint) {
             station.notify("Sauvegarde indisponible");
         }
         controls.reset_view(station.session.stage);
@@ -166,6 +200,9 @@ fn simulate(mut station: ResMut<Station>, mut controls: ResMut<Controls>) {
     let dead = station.session.player(LOCAL).hp == 0;
     if controls.restore || (dead && input.interact) {
         *station = Station::from_checkpoint(station.checkpoint.clone());
+        if let Some(trial) = trial.as_deref() {
+            trial.report(&station.session, "reprise");
+        }
         station.notify("Point de contrôle restauré");
         controls.reset_view(station.session.stage);
         return;
@@ -180,6 +217,7 @@ fn simulate(mut station: ResMut<Station>, mut controls: ResMut<Controls>) {
     station.hurt_ticks = station.hurt_ticks.saturating_sub(1);
     station.hit_ticks = station.hit_ticks.saturating_sub(1);
     station.shake = station.shake.saturating_sub(1);
+    let stage = station.session.stage;
     let tick = station.session.tick;
     let events = station.session.advance(&[Command {
         player: LOCAL,
@@ -187,8 +225,11 @@ fn simulate(mut station: ResMut<Station>, mut controls: ResMut<Controls>) {
         input,
     }]);
     station.distance += station.previous.distance(station.session.position(LOCAL));
+    if let Some(trial) = trial.as_deref_mut() {
+        trial.step(stage, &station.session, &events);
+    }
     for event in events {
-        station.react(event);
+        station.react(event, trial.is_none());
     }
 }
 

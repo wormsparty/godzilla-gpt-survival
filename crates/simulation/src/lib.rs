@@ -7,7 +7,7 @@ use nef::{Danger, Nef};
 
 use glam::{Vec2, Vec3};
 use level::{CACHES, Cache, Kind, Supply, chest, clear, solids};
-pub use prowler::{Behaviour, Hunter, Prowler};
+pub use prowler::{Behaviour, Hunter, Prowler, WINDUP};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -309,6 +309,44 @@ fn impact(danger: Danger, players: &mut BTreeMap<PlayerId, Player>, events: &mut
 }
 
 impl Session {
+    /// Independent, stationary viewpoints for the desktop renderer benchmark.
+    /// Simulate the lead-in so the normal attack, opening and damage rules apply.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn benchmark(stage: Stage) -> Self {
+        let (position, seconds) = match stage {
+            Stage::Crossing => (Vec2::new(2., -82.), 11),
+            Stage::Flood => (Vec2::new(6., -155.), 10),
+            Stage::Quay => (Vec2::new(-27., -38.), 19),
+            Stage::Final => (Vec2::new(-19., -64.), 2),
+            _ => panic!("expected an encounter"),
+        };
+        let mut s = Self {
+            stage,
+            ..Self::default()
+        };
+        s.players.get_mut(&crate::LOCAL).unwrap().pos = position;
+        for (id, end) in [
+            (Encounter::Bridge, Stage::Cleared),
+            (Encounter::Canal, Stage::Return),
+            (Encounter::Dock, Stage::DockClear),
+        ] {
+            if stage >= end {
+                s.nef.wounds.insert(id, 40);
+            }
+        }
+        if stage == Stage::Final {
+            s.start_final();
+        }
+        for _ in 0..seconds * HZ {
+            s.advance(&[]);
+        }
+        if stage == Stage::Final {
+            // Start the sample on the safe side of the first telegraphed strike.
+            s.players.get_mut(&crate::LOCAL).unwrap().pos.x = -23.;
+        }
+        s
+    }
+
     pub(crate) fn begin_encounter(&mut self, stage: Stage, events: &mut Vec<Event>) {
         self.stage = stage;
         self.nef.elapsed = 0;

@@ -1,20 +1,17 @@
+use crate::ink::Surface;
 pub mod canal;
 mod district;
-use crate::{Controls, Station};
+mod technician;
+use crate::Station;
 use bevy::prelude::*;
 use simulation::{
-    Hunter, LOCAL, Stage,
+    Hunter, Stage,
     level::{BLOCKS, CACHES, Cache, Kind, Supply},
 };
+pub use technician::animate;
 
 #[derive(Component)]
 pub struct Technician;
-
-#[derive(Component)]
-pub struct Limb {
-    swing: f32,
-    weapon: bool,
-}
 
 #[derive(Component)]
 pub enum Signal {
@@ -32,7 +29,7 @@ struct Kit<'w, 's> {
     pipe: Handle<Mesh>,
 }
 
-type Paint = Handle<StandardMaterial>;
+type Paint = Handle<Surface>;
 
 impl Kit<'_, '_> {
     fn part(&mut self, mesh: &Handle<Mesh>, paint: &Paint, pos: Vec3, size: Vec3) -> Entity {
@@ -63,17 +60,28 @@ impl Kit<'_, '_> {
     }
 }
 
-fn paint(materials: &mut Assets<StandardMaterial>, rgb: u32) -> Paint {
-    materials.add(Color::srgb_u8(
-        (rgb >> 16) as u8,
-        (rgb >> 8) as u8,
-        rgb as u8,
-    ))
+fn paint(materials: &mut Assets<Surface>, rgb: u32) -> Paint {
+    pigment(materials, rgb, false)
 }
 
-fn glow(materials: &mut Assets<StandardMaterial>, r: f32, g: f32, b: f32) -> Paint {
-    materials.add(StandardMaterial {
-        emissive: LinearRgba::rgb(r, g, b),
+fn portrait(materials: &mut Assets<Surface>, rgb: u32) -> Paint {
+    pigment(materials, rgb, true)
+}
+
+fn pigment(materials: &mut Assets<Surface>, rgb: u32, character: bool) -> Paint {
+    let color = Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+    materials.add(Surface {
+        base: color.into(),
+        extension: crate::ink::Ink::paint(character),
+    })
+}
+
+fn glow(materials: &mut Assets<Surface>, r: f32, g: f32, b: f32) -> Paint {
+    materials.add(Surface {
+        base: StandardMaterial {
+            emissive: LinearRgba::rgb(r, g, b),
+            ..default()
+        },
         ..default()
     })
 }
@@ -81,12 +89,12 @@ fn glow(materials: &mut Assets<StandardMaterial>, r: f32, g: f32, b: f32) -> Pai
 pub fn build(
     commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<Surface>>,
 ) {
     let mut kit = Kit {
         commands,
         cube: meshes.add(Cuboid::default()),
-        round: meshes.add(Sphere::new(0.5).mesh().uv(12, 8)),
+        round: meshes.add(Sphere::new(0.5).mesh().uv(24, 16)),
         pipe: meshes.add(Cylinder::new(0.5, 1.)),
     };
     let wall = paint(&mut materials, 0x60767b);
@@ -289,6 +297,7 @@ pub fn build(
         );
     }
     kit.light(vec3(-1.6, 2.4, 4.4), Color::srgb_u8(175, 215, 255), 42000.);
+    kit.light(vec3(1.55, 2.3, 1.35), Color::srgb_u8(255, 214, 171), 43000.);
     for z in [-7., -12., -17.] {
         kit.slab(&iron, vec3(0., 4.85, z), vec3(5., 0.23, 0.22));
         kit.light(vec3(0., 4., z), Color::srgb_u8(169, 211, 255), 89000.);
@@ -356,131 +365,7 @@ pub fn build(
     for id in Hunter::ALL {
         prowler(&mut kit, &mut materials, id);
     }
-    technician(&mut kit, &mut materials);
-}
-
-fn technician(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
-    let jacket = paint(materials, 0xd56c29);
-    let boots = paint(materials, 0x15202b);
-    let trousers = paint(materials, 0x234055);
-    let stripe = paint(materials, 0xffe7ac);
-    let hair = paint(materials, 0x321e20);
-    let skin = paint(materials, 0xb7775c);
-    let root = kit
-        .commands
-        .spawn((Technician, Transform::default(), Visibility::default()))
-        .id();
-    let round = kit.round.clone();
-    let cube = kit.cube.clone();
-    let pipe = kit.pipe.clone();
-    for (mesh, mat, pos, scale) in [
-        (&round, &jacket, vec3(0., 1.16, 0.), vec3(0.46, 0.65, 0.32)),
-        (&pipe, &jacket, vec3(0., 1.06, 0.), vec3(0.37, 0.35, 0.31)),
-        (&pipe, &boots, vec3(0., 0.94, 0.), vec3(0.4, 0.09, 0.33)),
-        (
-            &cube,
-            &boots,
-            vec3(-0.17, 0.9, 0.08),
-            vec3(0.13, 0.18, 0.12),
-        ),
-        (&pipe, &stripe, vec3(0., 1.08, 0.), vec3(0.38, 0.045, 0.33)),
-        (&pipe, &trousers, vec3(0., 1.43, 0.), vec3(0.36, 0.11, 0.31)),
-        (&round, &skin, vec3(0., 1.6, -0.04), vec3(0.265, 0.36, 0.28)),
-        (&round, &hair, vec3(0., 1.66, 0.016), vec3(0.31, 0.34, 0.32)),
-        (&round, &hair, vec3(0., 1.5, 0.1), vec3(0.27, 0.36, 0.185)),
-        (&round, &hair, vec3(0., 1.32, 0.2), vec3(0.135, 0.49, 0.14)),
-        (
-            &pipe,
-            &stripe,
-            vec3(0., 1.49, 0.165),
-            vec3(0.15, 0.032, 0.14),
-        ),
-    ] {
-        let part = kit.part(mesh, mat, pos, scale);
-        kit.commands.entity(part).insert(ChildOf(root));
-    }
-    for sign in [-1., 1.] {
-        let shoulder = kit.part(
-            &round,
-            &jacket,
-            vec3(sign * 0.19, 1.33, 0.),
-            vec3(0.24, 0.21, 0.22),
-        );
-        kit.commands.entity(shoulder).insert(ChildOf(root));
-        let strap = kit.slab(
-            &trousers,
-            vec3(sign * 0.127, 1.29, 0.112),
-            vec3(0.05, 0.29, 0.072),
-        );
-        kit.commands.entity(strap).insert(ChildOf(root));
-        for arm in [true, false] {
-            let (x, y, length, width, mat, swing) = if arm {
-                (0.236, 1.36, 0.56, 0.15, &jacket, -sign)
-            } else {
-                (0.11, 0.91, 0.81, 0.19, &trousers, sign)
-            };
-            let joint = kit
-                .commands
-                .spawn((
-                    Limb {
-                        swing,
-                        weapon: arm && sign > 0.,
-                    },
-                    Transform::from_xyz(sign * x, y, 0.),
-                    Visibility::default(),
-                    ChildOf(root),
-                ))
-                .id();
-            let limb = kit.part(
-                &pipe,
-                mat,
-                vec3(0., -length / 2., 0.),
-                vec3(width, length, width),
-            );
-            let end = kit.slab(
-                &boots,
-                vec3(0., -length, -0.04),
-                vec3(width, 0.2, if arm { 0.15 } else { 0.3 }),
-            );
-            let band = kit.part(
-                &pipe,
-                &stripe,
-                vec3(0., -length * 0.64, 0.),
-                vec3(width + 0.01, 0.048, width + 0.01),
-            );
-            kit.commands.entity(joint).add_children(&[limb, end, band]);
-            if arm && sign > 0. {
-                let barrel = kit.slab(&boots, vec3(0., -0.67, -0.13), vec3(0.11, 0.34, 0.12));
-                let rail = kit.slab(&stripe, vec3(0., -0.69, -0.195), vec3(0.045, 0.2, 0.02));
-                kit.commands.entity(joint).add_children(&[barrel, rail]);
-            }
-        }
-    }
-}
-
-pub fn animate(
-    controls: Res<Controls>,
-    station: Res<Station>,
-    time: Res<Time>,
-    mut limbs: Query<(&mut Transform, &Limb)>,
-) {
-    let moving = station.previous != station.session.position(LOCAL);
-    for (mut joint, limb) in &mut limbs {
-        let p = station.session.player(LOCAL);
-        let swing = if limb.weapon && p.reloading > 0 {
-            0.64
-        } else if limb.weapon && (controls.input.aiming || p.recoil > 0) {
-            std::f32::consts::FRAC_PI_2 + controls.pitch + p.recoil as f32 * 0.012
-        } else if moving {
-            (station.distance * 4.6).sin() * limb.swing * 0.48
-        } else {
-            0.
-        };
-        joint.rotation = joint.rotation.slerp(
-            Quat::from_rotation_x(swing),
-            (time.delta_secs() * 24.).min(1.),
-        );
-    }
+    technician::build(&mut kit, &mut materials, &mut meshes);
 }
 
 pub fn power(station: Res<Station>, mut signals: Query<(&Signal, &mut Visibility)>) {
@@ -520,13 +405,14 @@ pub struct HunterId(Hunter);
 pub enum HunterPart {
     Body,
     Arm(f32),
+    Claw,
     Leg(f32),
 }
 
-fn prowler(kit: &mut Kit, materials: &mut Assets<StandardMaterial>, id: Hunter) {
-    let hide = paint(materials, 0x472632);
-    let shell = paint(materials, 0x1b1926);
-    let bone = paint(materials, 0xd5af87);
+fn prowler(kit: &mut Kit, materials: &mut Assets<Surface>, id: Hunter) {
+    let hide = portrait(materials, 0x472632);
+    let shell = portrait(materials, 0x1b1926);
+    let bone = portrait(materials, 0xd5af87);
     let ember = glow(materials, 6., 0.12, 0.02);
     let root = kit
         .commands
@@ -549,6 +435,25 @@ fn prowler(kit: &mut Kit, materials: &mut Assets<StandardMaterial>, id: Hunter) 
         kit.commands.entity(part).insert(ChildOf(root));
     }
     for sign in [-1., 1.] {
+        for i in 0..5 {
+            let p = vec3(sign * 0.275, 1.15 + 0.108 * i as f32, 0.137);
+            let plate = kit.part(&round, &shell, p, Vec3::ONE);
+            kit.commands.entity(plate).insert((
+                ChildOf(root),
+                Transform::from_translation(p)
+                    .with_scale(vec3(0.23, 0.17, 0.59))
+                    .with_rotation(Quat::from_rotation_x(-0.23 - i as f32 * 0.12)),
+            ));
+        }
+        for i in -1..=1 {
+            let fang = kit.part(
+                &round,
+                &bone,
+                vec3(sign * (0.068 + 0.038 * i as f32), 1.342, -0.38),
+                vec3(0.043, 0.21, 0.058),
+            );
+            kit.commands.entity(fang).insert(ChildOf(root));
+        }
         let eye = kit.slab(
             &ember,
             vec3(sign * 0.09, 1.56, -0.447),
@@ -579,22 +484,41 @@ fn prowler(kit: &mut Kit, materials: &mut Assets<StandardMaterial>, id: Hunter) 
                     ChildOf(root),
                 ))
                 .id();
+            if arm {
+                let shoulder = kit.part(&round, &shell, Vec3::ZERO, vec3(0.341, 0.396, 0.316));
+                kit.commands.entity(shoulder).insert(ChildOf(joint));
+            }
             let limb = kit.part(
                 &round,
                 &hide,
                 vec3(0., -len * 0.42, 0.),
                 vec3(0.24, len, 0.26),
             );
-            let tip = kit.slab(&shell, vec3(0., -len, -0.07), vec3(0.21, 0.19, 0.31));
-            kit.commands.entity(joint).add_children(&[limb, tip]);
+            kit.commands.entity(limb).insert(ChildOf(joint));
+            let wrist = kit
+                .commands
+                .spawn((
+                    Transform::from_xyz(0., -len, 0.),
+                    Visibility::default(),
+                    ChildOf(joint),
+                ))
+                .id();
+            if arm {
+                kit.commands
+                    .entity(wrist)
+                    .insert((HunterPart::Claw, HunterId(id)));
+            }
+            let tip = kit.part(&round, &shell, vec3(0., 0., -0.07), vec3(0.25, 0.23, 0.34));
+            kit.commands.entity(tip).insert(ChildOf(wrist));
             if arm {
                 for finger in -1..=1 {
-                    let claw = kit.slab(
+                    let claw = kit.part(
+                        &round,
                         &bone,
-                        vec3(finger as f32 * 0.075, -1.13, -0.18),
+                        vec3(finger as f32 * 0.075, -0.144, -0.18),
                         vec3(0.046, 0.28, 0.055),
                     );
-                    kit.commands.entity(claw).insert(ChildOf(joint));
+                    kit.commands.entity(claw).insert(ChildOf(wrist));
                 }
             }
         }
@@ -628,13 +552,17 @@ pub fn prowl(
             }
             HunterPart::Arm(sign) => {
                 let angle = if enemy.windup > 0 {
-                    2.5
-                } else if enemy.recovery > 48 {
-                    1.25
+                    0.18 + 2.35 * (1. - enemy.windup as f32 / simulation::WINDUP as f32).sqrt()
+                } else if enemy.recovery > 40 {
+                    0.18 + 1.2 * (enemy.recovery - 40) as f32 / 24.
                 } else {
                     0.18 - sign * stride
                 };
                 transform.rotation = Quat::from_rotation_x(angle);
+            }
+            HunterPart::Claw => {
+                transform.rotation =
+                    Quat::from_rotation_x(if enemy.windup > 0 { -0.65 } else { 0.2 });
             }
             HunterPart::Leg(sign) => transform.rotation = Quat::from_rotation_x(sign * stride),
         }

@@ -93,7 +93,7 @@ pub(super) fn shoot(
     true
 }
 
-const WINDUP: u32 = 36;
+pub const WINDUP: u32 = 36;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Behaviour {

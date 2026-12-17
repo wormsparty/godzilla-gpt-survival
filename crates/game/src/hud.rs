@@ -1,4 +1,7 @@
-use crate::{Controls, Station, controls::ACTIONS};
+use crate::{
+    Controls, Station,
+    controls::{ACTIONS, Page},
+};
 use bevy::prelude::*;
 use simulation::{
     Behaviour, Interaction, LOCAL, Stage,
@@ -21,6 +24,7 @@ pub fn spawn(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
     fonts
         .insert(AssetId::default(), Font::from_bytes(font.to_vec()))
         .unwrap();
+    menu_panel(&mut commands);
     instruments(&mut commands);
     let slate = BackgroundColor(Color::srgba(0.025, 0.06, 0.08, 0.89));
     let gold = Color::srgb_u8(255, 198, 89);
@@ -30,6 +34,7 @@ pub fn spawn(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
         TextFont::from_font_size(17.),
         TextColor(gold),
         slate,
+        Playing,
         Node {
             position_type: PositionType::Absolute,
             right: px(24),
@@ -41,6 +46,7 @@ pub fn spawn(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
         BorderColor::all(gold),
     ));
     commands.spawn((
+        Playing,
         Node {
             position_type: PositionType::Absolute,
             top: percent(66),
@@ -61,6 +67,7 @@ pub fn spawn(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
         )],
     ));
     commands.spawn((
+        Playing,
         Node {
             position_type: PositionType::Absolute,
             left: px(24),
@@ -88,6 +95,7 @@ pub fn spawn(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
         ],
     ));
     commands.spawn((
+        Playing,
         Node {
             position_type: PositionType::Absolute,
             bottom: percent(6),
@@ -108,6 +116,7 @@ pub fn spawn(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
         )],
     ));
     commands.spawn((
+        Playing,
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
@@ -127,6 +136,187 @@ pub fn spawn(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
             BackgroundColor(Color::WHITE)
         )],
     ));
+}
+
+#[derive(Component)]
+pub struct Playing;
+
+#[derive(Component)]
+pub struct Menu;
+
+#[derive(Component)]
+pub enum Section {
+    Heading,
+    Body,
+    Footer,
+}
+
+fn menu_panel(commands: &mut Commands) {
+    let gold = Color::srgb_u8(255, 193, 86);
+    commands.spawn((
+        Menu,
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            align_items: AlignItems::Center,
+            padding: UiRect::left(percent(6)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.01, 0.04, 0.06, 0.36)),
+        children![(
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(19),
+                padding: UiRect::all(px(26)),
+                border: UiRect::left(px(4)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.025, 0.065, 0.08, 0.95)),
+            BorderColor::all(gold),
+            children![
+                (
+                    Text::new("SERVICE  /  QUARTIER DES ÉCLUSES"),
+                    TextFont::from_font_size(14.),
+                    TextColor(gold)
+                ),
+                (
+                    Section::Heading,
+                    Text::default(),
+                    TextFont::from_font_size(42.)
+                ),
+                (
+                    Node {
+                        height: px(2),
+                        width: px(68),
+                        ..default()
+                    },
+                    BackgroundColor(gold)
+                ),
+                (
+                    Section::Body,
+                    Text::default(),
+                    TextFont::from_font_size(18.)
+                ),
+                (
+                    Section::Footer,
+                    Text::default(),
+                    TextFont::from_font_size(15.),
+                    TextColor(gold)
+                )
+            ]
+        )],
+    ));
+}
+
+type Overlay = Or<(With<Menu>, With<Playing>)>;
+
+pub fn menu(
+    controls: Res<Controls>,
+    station: Res<Station>,
+    window: Single<&Window>,
+    mut scale: ResMut<UiScale>,
+    mut roots: Query<(&mut Visibility, Has<Menu>), Overlay>,
+    mut lines: Query<(&Section, &mut Text)>,
+) {
+    let factor = (window.width() / 1152.)
+        .min(window.height() / 648.)
+        .clamp(0.55, 2.5);
+    if scale.0 != factor {
+        scale.0 = factor;
+    }
+    for (mut vis, menu) in &mut roots {
+        vis.set_if_neq(if menu == controls.playing() {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+    if controls.playing() {
+        return;
+    }
+    let (heading, body, mut footer) = if let Some(i) = controls.binding {
+        (
+            "COMMANDES",
+            format!(
+                "{:02} / {}    {}\n\nAppuyez sur une touche libre.",
+                i + 1,
+                ACTIONS.len(),
+                ACTIONS[i]
+            ),
+            "ÉCHAP   Annuler".to_string(),
+        )
+    } else {
+        match controls.page {
+            Page::Home => {
+                let action = if controls.started || station.session.tick > 0 {
+                    "Reprendre"
+                } else {
+                    "Commencer"
+                };
+                let movement = if controls.default_bindings() {
+                    "ZQSD ou WASD"
+                } else {
+                    "Touches personnalisées"
+                };
+                (
+                    if controls.started {
+                        "PAUSE"
+                    } else {
+                        "LES ÉCLUSES"
+                    },
+                    format!(
+                        "CLIC    {action}\n\nF1      Options\nF2      Commandes\nF9      Dernier point de contrôle\nF4      Nouvelle partie"
+                    ),
+                    format!("{movement}   /   Souris   /   Échap"),
+                )
+            }
+            Page::Confirm => (
+                "RECOMMENCER",
+                "Le point de contrôle sera effacé.\nCette action est définitive.".to_string(),
+                "F4   Confirmer     ÉCHAP   Annuler".to_string(),
+            ),
+            Page::Options(selected) => {
+                let s = controls.settings;
+                let values = [
+                    ("Sensibilité", format!("{} %", s.sensitivity * 10)),
+                    ("Secousses", format!("{} %", s.shake * 10)),
+                    ("Musique", format!("{} %", s.music * 10)),
+                    ("Effets et ambiance", format!("{} %", s.effects * 10)),
+                    ("Trame", if s.hatching { "Oui" } else { "Non" }.to_string()),
+                ];
+                let rows = values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, value))| {
+                        format!(
+                            "{}  {name:<20} {value:>5}",
+                            if selected == i { ">" } else { " " }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (
+                    "OPTIONS",
+                    rows,
+                    "Flèches   Choisir et régler    F1   Retour".to_string(),
+                )
+            }
+        }
+    };
+    if controls.temporary {
+        footer.push_str("\nRéglages temporaires · écriture impossible");
+    }
+    for (section, mut text) in &mut lines {
+        let line = match section {
+            Section::Heading => heading,
+            Section::Body => &body,
+            Section::Footer => &footer,
+        };
+        if text.0 != line {
+            text.0 = line.to_owned();
+        }
+    }
 }
 
 pub fn update(
@@ -191,25 +381,11 @@ pub fn update(
         Stage::Final => "Éviter la zone rayée",
         Stage::Won => "La Nef est tombée",
     };
-    let key = |i: usize| match controls.keys[i] {
+    let key = |i: usize| match controls.settings.keys[i] {
         KeyCode::ShiftLeft => "Maj".to_string(),
         k => format!("{k:?}").trim_start_matches("Key").to_string(),
     };
-    let help = if let Some(i) = controls.binding {
-        format!(
-            "{} / {}   {}   |   Appuyez sur une touche libre   |   Echap  Annuler",
-            i + 1,
-            ACTIONS.len(),
-            ACTIONS[i]
-        )
-    } else if !controls.captured {
-        let movement = if controls.default_bindings() {
-            "ZQSD ou WASD"
-        } else {
-            "Mes touches"
-        };
-        format!("Cliquer pour jouer    /    {movement}    /    F2  Configurer")
-    } else if p.hp == 0 {
+    let help = if p.hp == 0 {
         format!("[ {} ]  Reprendre au point de contrôle", key(5))
     } else if stage == Stage::Won {
         "Fin du prototype    /    F9  Rejouer le final    /    F4  Recommencer".into()
@@ -367,6 +543,7 @@ fn instruments(commands: &mut Commands) {
     let navy = BackgroundColor(Color::srgb_u8(10, 23, 30));
     commands.spawn((
         Gauge,
+        Playing,
         Node {
             position_type: PositionType::Absolute,
             left: percent(35),

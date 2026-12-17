@@ -5,6 +5,9 @@ edition.workspace = true
 
 [dependencies]
 simulation = { path = "../simulation" }
+bevy_input = { version = "=0.20.1", features = ["serialize"] }
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
 bevy = { version = "=0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_asset", "bevy_log", "bevy_winit",
     "keyboard", "mouse", "bevy_audio", "bevy_pbr", "bevy_ui_render", "default_font",

@@ -88,16 +88,42 @@ fn play(
     mut commands: Commands,
     mut station: ResMut<Station>,
     mut audio: ResMut<Assets<Effect>>,
-    mut playing: Query<(Entity, &mut Lifetime)>,
+    controls: Res<Controls>,
+    mut last_step: Local<u32>,
+    mut playing: Query<(Entity, &mut Lifetime, Option<&mut AudioSink>)>,
     time: Res<Time>,
 ) {
     // Bound the lifetime even on machines without an audio device.
-    for (id, mut life) in &mut playing {
-        if life.0.tick(time.delta()).just_finished() {
+    let gain = controls.settings.effects as f32 * 0.1;
+    for (id, mut life, sink) in &mut playing {
+        if let Some(mut sink) = sink {
+            sink.set_volume(Volume::Linear(gain));
+            if controls.playing() {
+                sink.play();
+            } else {
+                sink.pause();
+            }
+        }
+        if controls.playing() && life.0.tick(time.delta()).just_finished() {
             commands.entity(id).despawn();
         }
     }
     let station = &mut *station;
+    let step = (station.distance / 0.92) as u32;
+    if step > *last_step {
+        let grit = if controls.input.running { 0.45 } else { 0.19 };
+        commands.spawn((
+            AudioPlayer(audio.add(Effect {
+                hz: if step.is_multiple_of(2) { 108. } else { 93. },
+                grit,
+                seconds: 0.126,
+                samples: None,
+            })),
+            PlaybackSettings::ONCE.with_volume(Volume::Linear(gain)),
+            Lifetime(Timer::from_seconds(0.3, TimerMode::Once)),
+        ));
+    }
+    *last_step = step;
     for event in station.sounds.drain(..) {
         let (hz, grit, seconds) = match event {
             Event::Checkpoint | Event::Calm => continue,
@@ -129,6 +155,7 @@ fn play(
                 samples: None,
             })),
             PlaybackSettings::ONCE
+                .with_volume(Volume::Linear(gain))
                 .with_spatial(source.is_some())
                 .with_spatial_scale(SpatialScale::new(0.23)),
             Transform::from_xyz(pos.x, 1.4, pos.y),
@@ -141,10 +168,15 @@ fn play(
 struct Tracks {
     fan: Handle<Effect>,
     pulse: Handle<Effect>,
+    drums: Handle<Effect>,
 }
 
-#[derive(Component)]
-struct Loop(bool);
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum Loop {
+    Room,
+    Pulse,
+    Drums,
+}
 
 fn preload(mut commands: Commands, mut audio: ResMut<Assets<Effect>>) {
     let mut clip = |samples: Vec<f32>| {
@@ -159,43 +191,57 @@ fn preload(mut commands: Commands, mut audio: ResMut<Assets<Effect>>) {
         (0..RATE * 4)
             .map(|i| {
                 let t = i as f32 / RATE as f32 * TAU;
-                0.037 * (56. * t + 0.27 * (t * 0.5).sin()).sin()
+                let drip = ((i % (RATE * 2)) as f32 / RATE as f32 - 0.32).max(0.);
+                let water = (TAU * (414. + 380. * drip) * drip).sin() * (-24. * drip).exp();
+                0.029 * water
+                    + 0.037 * (56. * t + 0.27 * (t * 0.5).sin()).sin()
                     + 0.012 * (119. * t).sin()
                     + 0.009 * (247. * t).sin()
             })
             .collect(),
     );
-    // Eight bars at 125 BPM. The half-beat bass and high arpeggio share a
-    // minor progression, with extra offbeat hats in the second half.
+    // Both stems start on the reveal. Mix the second up during danger
+    // without restarting the beat or waiting for an audio asset to load.
     const BEAT: u32 = RATE * 60 / 125;
-    let pulse = clip(
-        (0..32 * BEAT)
-            .map(|i| {
-                let beat = i / BEAT;
-                let t = (i % BEAT) as f32 / RATE as f32;
-                let u = (i % (BEAT / 2)) as f32 / RATE as f32;
-                let v = (i % (BEAT / 4)) as f32 / RATE as f32;
-                let root = [55., 43.654, 65.406, 48.999][(beat / 8) as usize];
-                let pitch = [2., 3., 4., 4.757, 6., 4., 3., 2.][((i / (BEAT / 2)) % 8) as usize];
-                let bass = (TAU * root * u).sin() + 0.32 * (TAU * root * 2. * u).sin();
-                let lead = (TAU * root * pitch * u).sin() * (10. * u).min(1.);
-                let kick = (TAU * (45. * t + 1.6 * (1. - (-35. * t).exp()))).sin();
-                let grit =
-                    i.wrapping_mul(2654435761).rotate_left(11) as f32 / u32::MAX as f32 - 0.5;
-                let hat = if beat >= 16 { v } else { u };
-                let snare = if beat % 2 == 1 {
-                    0.26 * (-19. * t).exp()
-                } else {
-                    0.
-                };
-                0.18 * bass * (-9. * u).exp()
-                    + 0.11 * lead * (-11. * u).exp()
-                    + 0.3 * kick * (-17. * t).exp()
-                    + grit * (snare + 0.14 * (-67. * hat).exp())
-            })
-            .collect(),
-    );
-    commands.insert_resource(Tracks { fan, pulse });
+    let (pulse, drums): (Vec<_>, Vec<_>) = (0..32 * BEAT)
+        .map(|i| {
+            let beat = i / BEAT;
+            let t = (i % BEAT) as f32 / RATE as f32;
+            let u = (i % (BEAT / 2)) as f32 / RATE as f32;
+            let v = (i % (BEAT / 4)) as f32 / RATE as f32;
+            let root = [55., 43.654, 65.406, 48.999][(beat / 8) as usize];
+            let pitch = [2., 3., 4., 4.757, 6., 4., 3., 2.][((i / (BEAT / 2)) % 8) as usize];
+            let bass = (TAU * root * u).sin() + 0.32 * (TAU * root * 2. * u).sin();
+            let lead = (TAU * root * pitch * u).sin() * (10. * u).min(1.);
+            let kick = (TAU * (45. * t + 1.6 * (1. - (-35. * t).exp()))).sin();
+            let grit = i.wrapping_mul(2654435761).rotate_left(11) as f32 / u32::MAX as f32 - 0.5;
+            let hat = if beat >= 16 { v } else { u };
+            let snare = if beat % 2 == 1 {
+                0.26 * (-19. * t).exp()
+            } else {
+                0.
+            };
+            let bar = (i % (BEAT * 4)) as f32 / RATE as f32;
+            let pad = [2., 3., 4.01]
+                .map(|h| (TAU * root * h * bar).sin())
+                .iter()
+                .sum::<f32>()
+                * (bar * (1.92 - bar)).max(0.)
+                * 0.024;
+            let decay = (24. * (0.24 - u)).min(1.);
+            let melody = (0.18 * bass * (-9. * u).exp() + 0.11 * lead * (-11. * u).exp()) * decay
+                + pad
+                + 0.27 * kick * (-17. * t).exp();
+            let drums = grit * (snare + 0.14 * (-67. * hat).exp())
+                + 0.08 * (TAU * 82. * u).sin() * (-26. * u).exp();
+            (melody, drums)
+        })
+        .unzip();
+    commands.insert_resource(Tracks {
+        fan,
+        pulse: clip(pulse),
+        drums: clip(drums),
+    });
 }
 
 fn mix(
@@ -211,20 +257,30 @@ fn mix(
     let silence = s.stage == Stage::Won
         || (s.stage.encounter().is_some() && !music)
         || s.player(LOCAL).hp == 0;
-    let paused = !controls.captured || controls.binding.is_some();
-    let gain = if s.nef.warning(s.stage).is_some() {
-        0.28
-    } else {
-        1.
-    };
-    let volume = Volume::Linear(if music { heat * gain } else { 1. });
-    let mut active = false;
-    for (id, track, sink) in &mut loops {
-        if silence || track.0 != music {
-            commands.entity(id).despawn();
-        } else {
-            active = true;
-            if let Some(mut sink) = sink {
+    let paused = !controls.playing();
+    let warning = s.nef.warning(s.stage).is_some();
+    let gain = controls.settings.music as f32 * 0.1 * heat * if warning { 0.26 } else { 1. };
+    let intense = warning || (s.stage == Stage::Final && s.nef.hp < simulation::nef::MAX_LIFE / 2);
+    let levels = [
+        (
+            Loop::Room,
+            &tracks.fan,
+            controls.settings.effects as f32 * 0.1,
+        ),
+        (Loop::Pulse, &tracks.pulse, gain),
+        (
+            Loop::Drums,
+            &tracks.drums,
+            gain * if intense { 1. } else { 0.38 },
+        ),
+    ];
+    for (track, clip, level) in levels {
+        let needed = !silence && music == (track != Loop::Room);
+        let volume = Volume::Linear(level);
+        if let Some((id, _, sink)) = loops.iter_mut().find(|(_, kind, _)| **kind == track) {
+            if !needed {
+                commands.entity(id).despawn();
+            } else if let Some(mut sink) = sink {
                 sink.set_volume(volume);
                 if paused {
                     sink.pause();
@@ -232,14 +288,12 @@ fn mix(
                     sink.play();
                 }
             }
+        } else if needed && !paused {
+            commands.spawn((
+                track,
+                AudioPlayer(clip.clone()),
+                PlaybackSettings::LOOP.with_volume(volume),
+            ));
         }
-    }
-    if !silence && !paused && !active {
-        let clip = if music { &tracks.pulse } else { &tracks.fan };
-        commands.spawn((
-            Loop(music),
-            AudioPlayer(clip.clone()),
-            PlaybackSettings::LOOP.with_volume(volume),
-        ));
     }
 }

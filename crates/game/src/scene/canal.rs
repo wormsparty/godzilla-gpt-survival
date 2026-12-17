@@ -1,5 +1,6 @@
 use super::{Kit, glow, paint};
 use crate::Station;
+use crate::ink::Surface;
 use bevy::prelude::*;
 use simulation::{
     HZ, Stage,
@@ -11,6 +12,7 @@ use simulation::{
 pub enum Motion {
     Body,
     Sac,
+    Gill(f32, f32),
     Scar(Encounter),
     Shelter(u8, Vec3),
     Leg { side: f32, front: f32, upper: bool },
@@ -22,7 +24,7 @@ pub enum Motion {
     Pressure(u32, Stage),
 }
 
-pub(super) fn build(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
+pub(super) fn build(kit: &mut Kit, materials: &mut Assets<Surface>) {
     let iron = paint(materials, 0x172b35);
     let wall = paint(materials, 0x425961);
     let hull = paint(materials, 0x286462);
@@ -131,9 +133,12 @@ pub(super) fn build(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
             }
         }
     }
-    let glass = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.36, 0.68, 0.76, 0.28),
-        alpha_mode: AlphaMode::Blend,
+    let glass = materials.add(Surface {
+        base: StandardMaterial {
+            base_color: Color::srgba(0.36, 0.68, 0.76, 0.28),
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        },
         ..default()
     });
     kit.slab(&glass, vec3(-3.94, 2., -89.), vec3(0.06, 2.3, 38.));
@@ -161,6 +166,13 @@ pub(super) fn build(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
     kit.commands.entity(wreck).insert(Motion::Wreck);
     let surge = kit.slab(&hull, Vec3::ZERO, vec3(12., 2., 1.));
     kit.commands.entity(surge).insert(Motion::Surge);
+    // Broken foam along the crest follows either orientation of the wave.
+    for i in 0..32 {
+        let u = (i as f32 + 0.5) / 32. - 0.5;
+        let p = vec3(u, 0.45 + 0.04 * (u * 40.).sin(), 0.);
+        let foam = kit.part(&kit.round.clone(), &light, p, vec3(0.052, 0.156, 1.04));
+        kit.commands.entity(foam).insert(ChildOf(surge));
+    }
     for (stage, center) in [
         (Stage::Crossing, vec3(0., 1.8, -118.8)),
         (Stage::Flood, vec3(14., 1.8, -32.24)),
@@ -188,10 +200,10 @@ pub(super) fn build(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
     giant(kit, materials);
 }
 
-fn giant(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
-    let shell = paint(materials, 0x171423);
-    let skin = paint(materials, 0x452a37);
-    let spine = paint(materials, 0xbb7757);
+fn giant(kit: &mut Kit, materials: &mut Assets<Surface>) {
+    let shell = super::portrait(materials, 0x171423);
+    let skin = super::portrait(materials, 0x452a37);
+    let spine = super::portrait(materials, 0xbb7757);
     let eye = glow(materials, 7., 2.1, 0.34);
     let fire = glow(materials, 4., 0.32, 0.025);
     let vein = glow(materials, 8., 4., 1.1);
@@ -253,12 +265,30 @@ fn giant(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
                 -side * 0.54,
             );
         }
-        for i in 0..4 {
+        for i in 0..6 {
+            let p = vec3(
+                side * (2.1 + 0.18 * i as f32),
+                4.3 + 0.28 * i as f32,
+                6.32 - i as f32 * 0.32,
+            );
             bone(
-                &skin,
-                vec3(side * (1.45 + i as f32 * 0.18), 1.32, -0.48 * i as f32),
-                vec3(0.62, 4.4, 0.7),
-                side * 0.23,
+                &spine,
+                p,
+                vec3(0.43, 2.3, 0.52),
+                -side * (0.61 + 0.1 * i as f32),
+            );
+        }
+        for i in 0..5 {
+            let p = vec3(
+                side * (0.37 + i as f32 * 0.39),
+                3.36,
+                8.19 - 0.14 * i as f32,
+            );
+            bone(
+                &spine,
+                p,
+                vec3(0.28, 0.74 + 0.38 * (i % 2) as f32, 0.31),
+                side * 0.17,
             );
         }
     }
@@ -281,6 +311,21 @@ fn giant(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
     for (id, scar) in scars {
         kit.commands.entity(scar).insert(Motion::Scar(id));
     }
+    for side in [-1., 1.] {
+        for i in 0..5 {
+            let rib = kit.part(&round, &skin, Vec3::ZERO, vec3(0.61, 4.52, 0.78));
+            let ridge = kit.part(
+                &round,
+                &spine,
+                vec3(side * 0.32, 0., 0.23),
+                vec3(0.39, 0.81, 0.54),
+            );
+            kit.commands
+                .entity(rib)
+                .insert((ChildOf(root), Motion::Gill(side, i as f32)))
+                .add_child(ridge);
+        }
+    }
     let sac = kit.part(&round, &fire, Vec3::ZERO, Vec3::ONE);
     kit.commands
         .entity(sac)
@@ -300,6 +345,21 @@ fn giant(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
                     Vec3::ZERO,
                     Vec3::ONE,
                 );
+                // The knee plates and tendons share the moving segment's local axes.
+                for sign in [-1., 1.] {
+                    let ridge = kit.part(
+                        &round,
+                        &spine,
+                        vec3(0.35 * sign, 0., 0.28),
+                        vec3(0.096, 0.51, 0.14),
+                    );
+                    kit.commands.entity(ridge).insert(ChildOf(leg));
+                }
+                if upper {
+                    let plate =
+                        kit.part(&round, &shell, vec3(0., 0.34, 0.), vec3(1.17, 0.48, 1.12));
+                    kit.commands.entity(plate).insert(ChildOf(leg));
+                }
                 kit.commands
                     .entity(leg)
                     .insert(Motion::Leg { side, front, upper });
@@ -354,6 +414,18 @@ pub fn animate(
                 tf.translation = anchor + vec3(side * 3.45 * drop, -3.8 * drop, 0.);
                 tf.rotation = Quat::from_rotation_z(-side * 1.45 * drop);
                 true
+            }
+            Motion::Gill(side, i) => {
+                let vibrate = if warning.is_some() { 0.115 } else { 0.021 };
+                let spread = if n.open(stage) { 0.54 } else { -0.18 };
+                let a = spread + 0.07 * i + vibrate * (t * 30. + i).sin();
+                tf.translation = vec3(
+                    side * (1.48 + 0.16 * i + 1.82 * a.sin()),
+                    3.1 - 1.82 * a.cos(),
+                    1.24 - i * 0.62,
+                );
+                tf.rotation = Quat::from_rotation_z(side * a);
+                visible
             }
             Motion::Sac => {
                 tf.scale = Vec3::splat(2. * nef::RADIUS * (1. + (t * 18.).sin() * 0.035));
@@ -459,9 +531,11 @@ pub fn animate(
                     let u = left as f32 / (3. * HZ as f32);
                     if d == Danger::Flood {
                         tf.translation = vec3(min.x + (max.x - min.x) * u, 0.46, -154.);
-                        tf.scale = vec3(0.75, 2.6, 48.);
+                        tf.rotation = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+                        tf.scale = vec3(48., 2.6, 0.75);
                     } else {
                         tf.translation = vec3(-21., 0.05, max.y + (min.y - max.y) * u);
+                        tf.rotation = Quat::IDENTITY;
                         tf.scale = vec3(18., 1.95, 0.86);
                     }
                     true
