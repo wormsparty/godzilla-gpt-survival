@@ -11,14 +11,15 @@ use simulation::{
 pub enum Motion {
     Body,
     Sac,
-    Scar,
+    Scar(Encounter),
+    Shelter(u8, Vec3),
     Leg { side: f32, front: f32, upper: bool },
-    Stripe(u8),
+    Stripe(u8, bool),
     Ripple(u8),
     Reflection(f32),
     Wreck,
     Surge,
-    Pressure(u32),
+    Pressure(u32, Stage),
 }
 
 pub(super) fn build(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
@@ -104,14 +105,7 @@ pub(super) fn build(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
         kit.slab(&light, vec3(-3.8, 1.9, z), vec3(0.06, 0.95, 0.11));
         kit.light(vec3(-2.7, 2.4, z), Color::srgb_u8(156, 226, 229), 38000.);
     }
-    for x in [-4., 4.] {
-        kit.slab(&iron, vec3(x, 4., -130.), vec3(0.25, 8., 0.25));
-        kit.slab(&light, vec3(x, 6.6, -129.84), vec3(0.17, 2., 0.12));
-    }
-    kit.slab(&iron, vec3(0., 8., -130.), vec3(12., 0.52, 0.3));
     kit.slab(&jade, vec3(0., 3.52, -118.72), vec3(7.9, 0.12, 0.14));
-    kit.slab(&yellow, vec3(0., 0.01, -123.), vec3(12., 0.018, 0.1));
-    kit.slab(&yellow, vec3(0., 0.012, -124.5), vec3(0.09, 0.02, 11.));
     let sea = paint(materials, 0x1c4851);
     kit.slab(&sea, vec3(0., -3.2, -109.), vec3(110., 0.2, 106.));
     for i in 0..24 {
@@ -121,7 +115,11 @@ pub(super) fn build(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
     for side in [-1., 1.] {
         for i in 0..11 {
             let h = 6. + ((i * 13) % 9) as f32;
-            let p = vec3(side * 24., h / 2. - 3., -66. - 8. * i as f32);
+            let p = vec3(
+                if side < 0. { -43. } else { 32. },
+                h / 2. - 3.,
+                -40. - 11. * i as f32,
+            );
             kit.slab(&wall, p, vec3(8., h, 7.9));
             for j in 0..3 {
                 let q = p + vec3(-side * 4., h / 2. - 2. - 2. * j as f32, 0.);
@@ -163,21 +161,29 @@ pub(super) fn build(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
     kit.commands.entity(wreck).insert(Motion::Wreck);
     let surge = kit.slab(&hull, Vec3::ZERO, vec3(12., 2., 1.));
     kit.commands.entity(surge).insert(Motion::Surge);
-    for i in 0..8 {
-        let id = kit.slab(
-            &amber,
-            vec3(-1.75 + i as f32 * 0.5, 1.8, -118.8),
-            vec3(0.37, 0.15, 0.04),
-        );
-        kit.commands.entity(id).insert(Motion::Pressure(i));
+    for (stage, center) in [
+        (Stage::Crossing, vec3(0., 1.8, -118.8)),
+        (Stage::Flood, vec3(14., 1.8, -32.24)),
+        (Stage::Quay, vec3(-21., 1.8, -59.76)),
+    ] {
+        for i in 0..8 {
+            let id = kit.slab(
+                &amber,
+                center + Vec3::X * (-1.75 + i as f32 * 0.5),
+                vec3(0.37, 0.15, 0.04),
+            );
+            kit.commands.entity(id).insert(Motion::Pressure(i, stage));
+        }
     }
-    for i in 0..18 {
-        let id = kit.slab(
-            if i % 2 == 0 { &light } else { &iron },
-            Vec3::ZERO,
-            Vec3::ONE,
-        );
-        kit.commands.entity(id).insert(Motion::Stripe(i));
+    for i in 0..36 {
+        for upper in [false, true] {
+            let id = kit.slab(
+                if i % 2 == 0 { &light } else { &iron },
+                Vec3::ZERO,
+                Vec3::ONE,
+            );
+            kit.commands.entity(id).insert(Motion::Stripe(i, upper));
+        }
     }
     giant(kit, materials);
 }
@@ -256,8 +262,25 @@ fn giant(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
             );
         }
     }
-    let scar = bone(&eye, vec3(0., 2.28, 2.7), vec3(3.4, 0.35, 0.28), -0.35);
-    kit.commands.entity(scar).insert(Motion::Scar);
+    let scars = [Encounter::Bridge, Encounter::Canal, Encounter::Dock].map(|id| {
+        let x = match id {
+            Encounter::Bridge => -1.4,
+            Encounter::Canal => 0.,
+            Encounter::Dock => 1.4,
+        };
+        (
+            id,
+            bone(
+                &fire,
+                vec3(x, 3.52, 8.48 - x.abs() * 0.28),
+                vec3(0.31, 1.24, 0.34),
+                -0.42,
+            ),
+        )
+    });
+    for (id, scar) in scars {
+        kit.commands.entity(scar).insert(Motion::Scar(id));
+    }
     let sac = kit.part(&round, &fire, Vec3::ZERO, Vec3::ONE);
     kit.commands
         .entity(sac)
@@ -303,10 +326,11 @@ pub fn animate(
         0.
     };
     let center = n.target(stage) - Vec3::Y * fall;
-    let yaw = Quat::from_rotation_y(if stage == Stage::Crossing {
-        -0.36 - 0.74 * ((t - 3.) / 9.).clamp(0., 1.)
-    } else {
-        0.
+    let yaw = Quat::from_rotation_y(match stage {
+        Stage::Crossing => -0.36 - 0.74 * ((t - 3.) / 9.).clamp(0., 1.),
+        Stage::Flood => -2.1 + 0.96 * ((t - 3.) / 8.).clamp(0., 1.),
+        Stage::Quay => 1.5 - 1.5 * ((t - 33.) / 9.).clamp(0., 1.),
+        _ => 0.,
     });
     for (part, mut tf, mut vis) in &mut parts {
         let show = match *part {
@@ -315,7 +339,22 @@ pub fn animate(
                 tf.rotation = yaw * Quat::from_rotation_z((t * 1.5).sin() * 0.08 + fall * 0.09);
                 visible
             }
-            Motion::Scar => stage == Stage::Final && n.wound(Encounter::Bridge).unwrap_or(0) > 0,
+            Motion::Scar(id) => {
+                matches!(stage, Stage::Final | Stage::Won) && n.wound(id).unwrap_or(0) > 0
+            }
+            Motion::Shelter(index, anchor) => {
+                let side = if index == 1 { -1. } else { 1. };
+                let drop = if !n.shelter_fallen(stage, index) {
+                    0.
+                } else if contact == Some(Danger::Awning(index)) {
+                    1. - recoil
+                } else {
+                    1.
+                };
+                tf.translation = anchor + vec3(side * 3.45 * drop, -3.8 * drop, 0.);
+                tf.rotation = Quat::from_rotation_z(-side * 1.45 * drop);
+                true
+            }
             Motion::Sac => {
                 tf.scale = Vec3::splat(2. * nef::RADIUS * (1. + (t * 18.).sin() * 0.035));
                 n.open(stage)
@@ -329,7 +368,7 @@ pub fn animate(
                 if front > 0.
                     && side < 0.
                     && let Some((d, left)) = warning.or(contact.map(|d| (d, 0)))
-                    && d != Danger::Wave
+                    && !matches!(d, Danger::Wave | Danger::Flood | Danger::Wash)
                 {
                     let (min, max) = d.bounds();
                     let p = (min + max) * 0.5;
@@ -353,21 +392,27 @@ pub fn animate(
                 tf.rotation = Quat::from_rotation_arc(Vec3::Y, (b - a).normalize_or_zero());
                 visible
             }
-            Motion::Stripe(i) => {
+            Motion::Stripe(i, upper) => {
                 if let Some((d, left)) = warning {
                     let (min, max) = d.bounds();
-                    let size = max - min;
-                    tf.translation = vec3(
-                        min.x + size.x * 0.5,
-                        0.035,
-                        min.y + size.y * (i as f32 + 0.5) / 18.,
-                    );
+                    let mut size = max - min;
+                    let z = min.y + size.y * (i as f32 + 0.5) / 36.;
+                    let y = if upper {
+                        simulation::level::elevation(vec2(6., z))
+                    } else {
+                        0.
+                    };
+                    if upper {
+                        size.x = 4.;
+                    }
+                    tf.translation =
+                        vec3(if upper { 6. } else { min.x + size.x * 0.5 }, y + 0.06, z);
                     tf.scale = vec3(
                         size.x,
                         0.01,
-                        size.y / 18. * (0.31 + 0.47 * (1. - left as f32 / (3. * HZ as f32))),
+                        size.y / 36. * (0.31 + 0.47 * (1. - left as f32 / (3. * HZ as f32))),
                     );
-                    true
+                    !upper || d == Danger::Flood
                 } else {
                     false
                 }
@@ -382,21 +427,21 @@ pub fn animate(
                 stage == Stage::Crossing && n.elapsed < nef::REVEAL
             }
             Motion::Wreck => {
-                let u = (t - 7.).clamp(0., 1.);
+                let u = if stage == Stage::Crossing {
+                    (t - 7.).clamp(0., 1.)
+                } else {
+                    1.
+                };
                 tf.translation = vec3(0., -0.16 - 2.2 * u, -67.);
                 tf.rotation = Quat::from_rotation_x(u * 1.15);
-                (stage == Stage::Crossing && n.elapsed >= nef::BREAK)
-                    || matches!(
-                        stage,
-                        Stage::Cleared | Stage::Cabin | Stage::Final | Stage::Won
-                    )
+                (stage == Stage::Crossing && n.elapsed >= nef::BREAK) || stage >= Stage::Cleared
             }
             Motion::Ripple(i) => {
                 let time = s.tick as f32 / HZ as f32;
                 tf.translation = vec3(
                     0.,
                     -3. + (i as f32 + time * 3.).sin()
-                        * if stage == Stage::Crossing {
+                        * if stage.encounter().is_some() {
                             0.65
                         } else {
                             0.085
@@ -405,10 +450,20 @@ pub fn animate(
                 );
                 true
             }
-            Motion::Pressure(i) => stage == Stage::Crossing && n.elapsed < (8 - i) * nef::END / 8,
+            Motion::Pressure(i, sequence) => {
+                stage == sequence && n.elapsed < (8 - i) * nef::END / 8
+            }
             Motion::Surge => {
-                if let Some((Danger::Wave, left)) = warning {
-                    tf.translation = vec3(0., 0.12, -123. - left as f32 / HZ as f32 * 5.);
+                if let Some((d @ (Danger::Wave | Danger::Flood | Danger::Wash), left)) = warning {
+                    let (min, max) = d.bounds();
+                    let u = left as f32 / (3. * HZ as f32);
+                    if d == Danger::Flood {
+                        tf.translation = vec3(min.x + (max.x - min.x) * u, 0.46, -154.);
+                        tf.scale = vec3(0.75, 2.6, 48.);
+                    } else {
+                        tf.translation = vec3(-21., 0.05, max.y + (min.y - max.y) * u);
+                        tf.scale = vec3(18., 1.95, 0.86);
+                    }
                     true
                 } else {
                     false

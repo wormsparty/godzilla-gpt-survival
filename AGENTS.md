@@ -2,7 +2,7 @@
 
 ## Cadre à respecter
 
-Les jalons 1 à 3 sont implémentés. La durée du prototype reste à mesurer en première partie. Poursuivre avec le jalon 4 lors de la prochaine demande de développement. Garder chaque jalon jouable et mettre à jour le plan lorsque des décisions sont validées.
+Les jalons 1 à 4 sont implémentés. La durée du quartier reste à mesurer en première partie. Poursuivre avec le jalon 5 lors de la prochaine demande de développement. Garder chaque jalon jouable et mettre à jour le plan lorsque des décisions sont validées.
 
 - **Première livraison** — Jeu solo sur ordinateur, en Rust, en 3D temps réel, à la troisième personne avec caméra à l'épaule.
 - **Durée retenue** — Viser 30 à 45 minutes pour une première partie complète, dans un quartier dense avec un affrontement final. Le prototype sera plus court.
@@ -93,7 +93,7 @@ Repères techniques pour l'implémentation future — [pas fixe et interpolation
 1. **Socle jouable (implémenté).** Créer l'espace Cargo et une pièce en volumes simples reliée à une ruelle. Intégrer déplacement, caméra, collisions et interaction. Vérifier que la visée reste libre en angle fermé et que les déplacements restent cohérents à différentes fréquences d'affichage.
 2. **Boucle de survie (implémentée).** Ajouter le rôdeur, la fouille, les consommables, les blessures et la reprise au point de contrôle. Valider deux parcours du même lieu, en évitant l'ennemi puis en le combattant. Vérifier les stocks après reprise.
 3. **Prototype de 8 à 12 minutes (implémenté, durée à confirmer).** Relier la station à la passerelle. Intégrer la première irruption avec géant animé provisoire, changement de rendu, musique synchronisée et retrait. Ajouter un accès de test au final simplifié. Vérifier qu'une fuite comme une prise de risque permettent de progresser et que les PV du final diffèrent effectivement.
-4. **Quartier complet.** Construire le marché, le retour au canal, l'écluse et la cale. Intégrer les deux autres apparitions et le combat final. Tester le trajet aller-retour, les déclencheurs franchis plusieurs fois, les morts en pleine séquence et une victoire sans ressources à l'entrée du final.
+4. **Quartier complet (implémenté).** Construire le marché, le retour au canal, l'écluse et la cale. Intégrer les deux autres apparitions et le combat final. Tester le trajet aller-retour, les déclencheurs franchis plusieurs fois, les morts en pleine séquence et une victoire sans ressources à l'entrée du final.
 5. **Finition sur ordinateur.** Finaliser modèles, cheveux, animations, ombrage, musique, mixage, options et menus. Mesurer les temps d'image pendant les apparitions sur une machine de référence documentée. Viser 60 images/s en 1080p. Faire chronométrer des premières parties sans aide et ajuster la durée, les ressources et les ouvertures. Tester l'exécutable optimisé avec ses ressources hors de l'arborescence de développement.
 
 ### Bilan du jalon 2
@@ -102,9 +102,15 @@ La galerie couverte à gauche permet de contourner la patrouille au pas. Le poin
 
 ### Bilan du jalon 3
 
-La halle des turbines relie directement les pompes à la passerelle. Deux rôdeurs gardent des réserves facultatives. Les caisses permettent de les contourner au pas. Le franchissement de la sortie ferme la porte et enregistre la partie. La première irruption dure 48 secondes à partir du franchissement. La voie couverte, le poste de tir et la caisse exposée permettent de comparer les stocks et les blessures. Le sas donne provisoirement accès à la cabine du final simplifié. Le jalon 4 remplacera ce raccourci de test par le trajet dans le quartier. Préserver les points de contrôle, les identifiants des rencontres et le calcul unique des PV.
+La halle des turbines relie directement les pompes à la passerelle. Deux rôdeurs gardent des réserves facultatives. Les caisses permettent de les contourner au pas. Le franchissement de la sortie ferme la porte et enregistre la partie. La première irruption dure 48 secondes à partir du franchissement. La voie couverte, le poste de tir et la caisse exposée permettent de comparer les stocks et les blessures. Le sas donnait provisoirement accès à la cabine du final simplifié. Le trajet du jalon 4 remplace ce raccourci. Préserver les points de contrôle, les identifiants des rencontres et le calcul unique des PV.
 
 Le [bilan des essais](README.md#bilan-du-jalon-3) détaille les parcours, la victoire sans consommables et les limites du chronométrage. La pression des patrouilles, le temps passé à couvert et le mixage restent à évaluer en première partie.
+
+### Bilan du jalon 4
+
+Le marché et ses deux réserves se parcourent dans les deux sens. La grille du canal s’ouvre au tableau du marché. Le passage de la sortie enregistre la partie et le retour dans la rue déclenche la vague. La voie couverte protège la technicienne, tandis que la galerie haute offre un angle de tir. Le quai des entrepôts rejoint la station d’origine. La commande de l’écluse engage la traversée du quai aux trois abris destructibles. La cabine enregistre la partie avant le combat.
+
+Les trois rencontres de 48 secondes ont chacune un plafond de 40 PV. Le final conserve les cicatrices, exige une esquive pour ouvrir la membrane et permet la victoire par résonance seule. Le [bilan des essais](README.md#bilan-du-jalon-4) consigne les stocks, les reprises et le chronométrage. Le parcours sans fouille en 10 min 34 s avec commandes simulées est court au regard de la cible. Faire évaluer le rythme du marché, les attentes sous les abris et la durée du combat sans aide avant de fixer les valeurs du jalon 5.
 
 ### Vérifications à conserver
 

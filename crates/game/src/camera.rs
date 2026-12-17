@@ -4,7 +4,10 @@ use bevy::{
     prelude::*,
     shape::{Aabb3d, RayCast3d},
 };
-use simulation::{LOCAL, Stage, level::solids};
+use simulation::{
+    LOCAL, Stage,
+    level::{elevation, solids},
+};
 
 pub fn spawn(mut commands: Commands) {
     commands.spawn((
@@ -41,7 +44,7 @@ fn camera_offset(pivot: Vec3, rotation: Quat, aiming: bool, stage: Stage) -> Vec
 
 pub fn view(session: &simulation::Session, yaw: f32, pitch: f32, aiming: bool) -> (Vec3, Quat) {
     let pos = session.position(LOCAL);
-    let pivot = Vec3::new(pos.x, 1.61, pos.y);
+    let pivot = Vec3::new(pos.x, 1.61 + elevation(pos), pos.y);
     let rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
     (
         pivot + camera_offset(pivot, rotation, aiming, session.stage),
@@ -60,7 +63,7 @@ pub fn follow(
 ) {
     let current = station.session.position(LOCAL);
     let pos = station.previous.lerp(current, time.overstep_fraction());
-    let feet = Vec3::new(pos.x, 0., pos.y);
+    let feet = Vec3::new(pos.x, elevation(pos), pos.y);
     let pivot = feet + Vec3::Y * 1.61;
     let yaw = Quat::from_rotation_y(controls.yaw);
     let rotation = yaw * Quat::from_rotation_x(controls.pitch);

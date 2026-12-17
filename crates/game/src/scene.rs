@@ -1,9 +1,10 @@
 pub mod canal;
+mod district;
 use crate::{Controls, Station};
 use bevy::prelude::*;
 use simulation::{
     Hunter, LOCAL, Stage,
-    level::{BLOCKS, CACHES, Cache, Kind},
+    level::{BLOCKS, CACHES, Cache, Kind, Supply},
 };
 
 #[derive(Component)]
@@ -138,7 +139,20 @@ pub fn build(
                 kit.slab(&light, p - Vec3::Y * 0.18, vec3(2.6, 0.05, 0.17));
                 kit.light(p - Vec3::Y * 0.39, Color::srgb_u8(255, 242, 213), 95000.);
             }
-            Kind::ServiceDoor | Kind::BridgeDoor | Kind::CabinDoor | Kind::Barrier | Kind::Span => {
+            Kind::Stall => district::stall(&mut kit, &mut materials, p, s),
+            Kind::Shelter(index) => district::shelter(&mut kit, &mut materials, p, s, index),
+            Kind::ServiceDoor
+            | Kind::BridgeDoor
+            | Kind::CabinDoor
+            | Kind::Barrier
+            | Kind::Span
+            | Kind::MarketDoor
+            | Kind::Shutter
+            | Kind::Grille
+            | Kind::FloodDoor
+            | Kind::StationDoor
+            | Kind::LockDoor
+            | Kind::QuayDoor => {
                 let id = kit.slab(&iron, p, s);
                 kit.commands
                     .entity(id)
@@ -305,7 +319,10 @@ pub fn build(
         let p = vec3(pos.x, 0.34, pos.y);
         // In the hall, both approaches run across the building.
         let mut case_transform = Transform::from_translation(p);
-        if matches!(cache, Cache::Turbines | Cache::Intake) {
+        if matches!(
+            cache,
+            Cache::Turbines | Cache::Intake | Cache::Fishery | Cache::Stores
+        ) {
             case_transform.rotate_y(std::f32::consts::FRAC_PI_2);
         }
         let root = kit
@@ -317,7 +334,7 @@ pub fn build(
         kit.commands.entity(root).add_children(&[case, lid]);
         for side in [-1., 1.] {
             let offset = Vec3::Z * side * 0.3;
-            if !matches!(cache, Cache::Alley | Cache::Intake) {
+            if matches!(cache.supply(), Supply::Rounds(_)) {
                 for i in -1..=1 {
                     let mark = kit.slab(
                         &amber,
@@ -335,6 +352,7 @@ pub fn build(
         }
     }
     canal::build(&mut kit, &mut materials);
+    district::build(&mut kit, &mut materials, &mut meshes);
     for id in Hunter::ALL {
         prowler(&mut kit, &mut materials, id);
     }
@@ -481,6 +499,8 @@ pub fn power(station: Res<Station>, mut signals: Query<(&Signal, &mut Visibility
             Signal::Active(stage) => match stage {
                 Stage::Offline => station.session.stage != Stage::Offline,
                 Stage::Powered => !Kind::ServiceDoor.present(station.session.stage),
+                Stage::Market => station.session.stage >= Stage::Unlocked,
+                Stage::Station => station.session.stage >= Stage::Quay,
                 Stage::Cabin => matches!(station.session.stage, Stage::Final | Stage::Won),
                 _ => false,
             },

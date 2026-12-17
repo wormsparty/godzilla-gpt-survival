@@ -7,9 +7,12 @@ mod storage;
 
 use bevy::prelude::*;
 use controls::Controls;
-use simulation::{Command, Event, HZ, Hunter, Interaction, LOCAL, Session, Stage, level::Cache};
+use simulation::{Command, Event, HZ, Hunter, Interaction, LOCAL, Session, Stage, level::Supply};
 
 fn main() {
+    let session = storage::load().unwrap_or_default();
+    let mut controls = Controls::default();
+    controls.reset_view(session.stage);
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -22,11 +25,9 @@ fn main() {
             ..default()
         }))
         .insert_resource(Time::<Fixed>::from_hz(HZ.into()))
-        .insert_resource(Station::from_checkpoint(
-            storage::load().unwrap_or_default(),
-        ))
+        .insert_resource(Station::from_checkpoint(session))
         .add_plugins(sound::Effects)
-        .init_resource::<Controls>()
+        .insert_resource(controls)
         .add_systems(Startup, (scene::build, camera::spawn, hud::spawn))
         .add_systems(
             RunFixedMainLoop,
@@ -119,19 +120,18 @@ impl Station {
                     "Point de contrôle en mémoire uniquement"
                 });
             }
-            Event::Used(_, Interaction::Search(Cache::Workshop | Cache::Turbines)) => {
-                self.notify("+ 3 cartouches")
-            }
-            Event::Used(_, Interaction::Search(Cache::Bridge)) => self.notify("+ 2 cartouches"),
-            Event::Used(_, Interaction::Search(Cache::Alley | Cache::Intake)) => {
-                self.notify("+ 1 kit de soins")
-            }
+            Event::Used(_, Interaction::Search(cache)) => self.notify(match cache.supply() {
+                Supply::Rounds(3) => "+ 3 cartouches",
+                Supply::Rounds(2) => "+ 2 cartouches",
+                Supply::Rounds(_) => "Munitions récupérées",
+                Supply::Kit => "+ 1 kit de soins",
+            }),
             Event::Impact(danger) => {
                 self.shake = HZ / 3;
                 self.impact = Some(danger);
             }
             Event::Calm => self.notify("La voie est libre"),
-            Event::Used(_, Interaction::Resonance) => self.notify("Résonance   /   -80 PV"),
+            Event::Used(_, Interaction::Resonance) => self.notify("Résonance   /   -40 PV"),
             Event::Healed(_) => self.notify("Soin appliqué"),
             Event::Hurt(_) => {
                 self.hurt_ticks = HZ / 2;
@@ -139,7 +139,7 @@ impl Station {
             }
             Event::Fired(_, true) => {
                 self.hit_ticks = HZ / 6;
-                if self.session.stage == Stage::Crossing {
+                if self.session.stage.encounter().is_some() {
                     self.notify("Membrane blessée");
                 }
             }
@@ -159,7 +159,7 @@ fn simulate(mut station: ResMut<Station>, mut controls: ResMut<Controls>) {
         if !storage::store(&station.checkpoint) {
             station.notify("Sauvegarde indisponible");
         }
-        controls.reset_view();
+        controls.reset_view(station.session.stage);
         return;
     }
     let input = controls.take_input();
@@ -167,7 +167,7 @@ fn simulate(mut station: ResMut<Station>, mut controls: ResMut<Controls>) {
     if controls.restore || (dead && input.interact) {
         *station = Station::from_checkpoint(station.checkpoint.clone());
         station.notify("Point de contrôle restauré");
-        controls.reset_view();
+        controls.reset_view(station.session.stage);
         return;
     }
     station.previous = station.session.position(LOCAL);

@@ -1,4 +1,4 @@
-//! The bridge runs once, from a crossing, on its own fixed-step clock.
+//! Each scripted encounter has its own fixed-step clock, armed by progression.
 //! The dock has a separate attack clock, armed only by its console.
 use super::{
     Event, HZ, Player, PlayerId, Session, Shot, Stage,
@@ -17,12 +17,47 @@ pub const END: u32 = 48 * HZ;
 pub const TRIGGER: f32 = -72.;
 pub const RADIUS: f32 = 1.85;
 const WARNING: u32 = 3 * HZ;
-const STRIKES: [(u32, Danger); 4] = [
+const BRIDGE: &[(u32, Danger)] = &[
     (BREAK, Danger::Rear),
     (19 * HZ, Danger::Deck),
     (28 * HZ, Danger::Deck),
     (39 * HZ, Danger::Deck),
 ];
+
+const CANAL: &[(u32, Danger)] = &[
+    (9 * HZ, Danger::Flood),
+    (19 * HZ, Danger::Flood),
+    (26 * HZ, Danger::Flood),
+    (33 * HZ, Danger::PierWest),
+    (41 * HZ, Danger::PierEast),
+];
+const DOCK: &[(u32, Danger)] = &[
+    (10 * HZ, Danger::Awning(0)),
+    (19 * HZ, Danger::Awning(1)),
+    (28 * HZ, Danger::Awning(2)),
+    (34 * HZ, Danger::Wash),
+    (41 * HZ, Danger::Wash),
+];
+
+impl Stage {
+    pub fn encounter(self) -> Option<Encounter> {
+        match self {
+            Stage::Crossing => Some(Encounter::Bridge),
+            Stage::Flood => Some(Encounter::Canal),
+            Stage::Quay => Some(Encounter::Dock),
+            _ => None,
+        }
+    }
+
+    fn strikes(self) -> &'static [(u32, Danger)] {
+        match self {
+            Stage::Crossing => BRIDGE,
+            Stage::Flood => CANAL,
+            Stage::Quay => DOCK,
+            _ => &[],
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Encounter {
@@ -35,6 +70,11 @@ pub enum Encounter {
 pub enum Danger {
     Rear,
     Deck,
+    Flood,
+    PierWest,
+    PierEast,
+    Awning(u8),
+    Wash,
     West,
     East,
     Wave,
@@ -46,9 +86,14 @@ impl Danger {
         match self {
             Self::Rear => (Vec2::new(-4., -77.), Vec2::new(4., -69.)),
             Self::Deck => (Vec2::new(-1., -107.), Vec2::new(4., -69.)),
-            Self::West => (Vec2::new(-6., -130.), Vec2::new(0., -119.)),
-            Self::East => (Vec2::new(0., -130.), Vec2::new(6., -119.)),
-            Self::Wave => (Vec2::new(-6., -130.), Vec2::new(6., -123.)),
+            Self::Flood => (Vec2::new(-4., -178.), Vec2::new(8., -130.)),
+            Self::PierWest => (Vec2::new(10., -119.), Vec2::new(14., -42.)),
+            Self::PierEast => (Vec2::new(14., -119.), Vec2::new(18., -42.)),
+            Self::Awning(i) => (Vec2::new(-30., -17. - 14. * i as f32), Vec2::new(-12., 5.)),
+            Self::Wash => (Vec2::new(-30., -54.), Vec2::new(-12., 5.)),
+            Self::West => (Vec2::new(-30., -76.), Vec2::new(-21., -60.)),
+            Self::East => (Vec2::new(-21., -76.), Vec2::new(-12., -60.)),
+            Self::Wave => (Vec2::new(-30., -76.), Vec2::new(-12., -66.)),
         }
     }
 
@@ -70,6 +115,8 @@ pub struct Nef {
     attack: u32,
     wave: bool,
     strike: Option<Danger>,
+    #[serde(default)]
+    dodged: bool,
 }
 
 impl Nef {
@@ -85,35 +132,65 @@ impl Nef {
         }
     }
 
+    pub(crate) fn leave_test_cabin(&mut self) {
+        let wounds = std::mem::take(&mut self.wounds);
+        *self = Self {
+            wounds,
+            ..Self::default()
+        };
+    }
+
+    pub fn shelter_fallen(&self, stage: Stage, index: u8) -> bool {
+        stage > Stage::Quay
+            || (stage == Stage::Quay
+                && DOCK
+                    .iter()
+                    .any(|&(at, danger)| danger == Danger::Awning(index) && self.elapsed >= at))
+    }
+
     pub(crate) fn valid(&self, stage: Stage) -> bool {
-        let finished = self.wound(Encounter::Bridge).is_some();
-        self.wounds.values().all(|&v| v <= LIMIT)
+        let progression = [
+            (Encounter::Bridge, Stage::Cleared),
+            (Encounter::Canal, Stage::Return),
+            (Encounter::Dock, Stage::DockClear),
+        ];
+        progression
+            .into_iter()
+            .all(|(id, end)| self.wound(id).is_some() == (stage >= end))
+            && self.wounds.values().all(|&v| v <= LIMIT)
             && self.pending <= LIMIT
-            && (stage == Stage::Crossing || self.pending == 0)
-            && finished
-                == matches!(
-                    stage,
-                    Stage::Cleared | Stage::Cabin | Stage::Final | Stage::Won
-                )
+            && (stage.encounter().is_some() || self.pending == 0)
+            && (stage.encounter().is_none() || self.elapsed < END)
             && match stage {
-                Stage::Crossing => self.elapsed < END && self.initial == 0,
                 Stage::Final | Stage::Won => {
                     self.initial == MAX_LIFE - self.wounds.values().sum::<u16>()
                         && self.hp <= self.initial
                         && (self.hp == 0) == (stage == Stage::Won)
                         && self.attack < 13 * HZ
+                        && self.cooldown <= 9 * HZ
+                        && self
+                            .strike
+                            .is_none_or(|d| matches!(d, Danger::West | Danger::East | Danger::Wave))
                 }
-                _ => self.initial == 0 && self.hp == 0,
+                _ => {
+                    self.initial == 0
+                        && self.hp == 0
+                        && self.attack == 0
+                        && self.strike.is_none()
+                        && self.cooldown == 0
+                }
             }
     }
 
     pub fn warning(&self, stage: Stage) -> Option<(Danger, u32)> {
         match stage {
-            Stage::Crossing => STRIKES.into_iter().find_map(|(at, danger)| {
-                (at.saturating_sub(WARNING)..at)
-                    .contains(&self.elapsed)
-                    .then(|| (danger, at - self.elapsed))
-            }),
+            Stage::Crossing | Stage::Flood | Stage::Quay => {
+                stage.strikes().iter().find_map(|&(at, danger)| {
+                    (at.saturating_sub(WARNING)..at)
+                        .contains(&self.elapsed)
+                        .then(|| (danger, at - self.elapsed))
+                })
+            }
             Stage::Final => self
                 .strike
                 .map(|d| (d, (5 * HZ).saturating_sub(self.attack))),
@@ -124,14 +201,22 @@ impl Nef {
     pub fn open(&self, stage: Stage) -> bool {
         match stage {
             Stage::Crossing => (12 * HZ..25 * HZ).contains(&self.elapsed) && self.pending < LIMIT,
-            Stage::Final => (5 * HZ..11 * HZ).contains(&self.attack) && self.hp > 0,
+            Stage::Flood => (11 * HZ..24 * HZ).contains(&self.elapsed) && self.pending < LIMIT,
+            Stage::Quay => (20 * HZ..33 * HZ).contains(&self.elapsed) && self.pending < LIMIT,
+            Stage::Final => self.dodged && (5 * HZ..11 * HZ).contains(&self.attack) && self.hp > 0,
             _ => false,
         }
     }
 
     pub fn can_aim(&self, stage: Stage, pos: Vec2) -> bool {
         self.open(stage)
-            && (stage == Stage::Final || (pos.x >= 1. && (-92. ..=-78.).contains(&pos.y)))
+            && match stage {
+                Stage::Final => true,
+                Stage::Crossing => pos.x >= 1. && (-92. ..=-78.).contains(&pos.y),
+                Stage::Flood => pos.x >= 4. && (-163. ..=-142.).contains(&pos.y),
+                Stage::Quay => pos.x <= -25. && (-48. ..=-34.).contains(&pos.y),
+                _ => false,
+            }
     }
 
     // World anchor of both the visible membrane and the spherical hit volume.
@@ -139,7 +224,27 @@ impl Nef {
         let t = self.elapsed as f32 / HZ as f32;
         let breath = 0.32 * (t * 2.3).sin();
         if matches!(stage, Stage::Final | Stage::Won) {
-            return Vec3::new(0., 4.8 + breath, -147.);
+            return Vec3::new(-21., 4.8 + breath, -91.);
+        }
+        if stage == Stage::Flood {
+            let approach = ((11. - t) / 8.).clamp(0., 1.);
+            let leave = ((t - 24.) / 18.).clamp(0., 1.);
+            let dive = (t - 42.).max(0.);
+            return Vec3::new(
+                15. + 9. * approach + 10. * leave,
+                6. + breath + 5. * approach - 3. * dive,
+                -148. + 14. * approach + 72. * leave,
+            );
+        }
+        if stage == Stage::Quay {
+            let approach = ((20. - t) / 17.).clamp(0., 1.);
+            let leave = ((t - 33.) / 9.).clamp(0., 1.);
+            let dive = (t - 42.).max(0.);
+            return Vec3::new(
+                -38. - 8. * approach + 17. * leave,
+                4.6 + breath - 3. * dive,
+                -44. + 35. * approach - 47. * leave,
+            );
         }
         let arrival = ((12. - t) / 9.).clamp(0., 1.);
         let retreat = ((t - 25.) / 17.).clamp(0., 1.);
@@ -153,7 +258,7 @@ impl Nef {
 
     pub fn intensity(&self, stage: Stage) -> f32 {
         match stage {
-            Stage::Crossing if self.elapsed >= REVEAL => {
+            Stage::Crossing | Stage::Flood | Stage::Quay if self.elapsed >= REVEAL => {
                 ((END - self.elapsed) as f32 / (END - RETREAT) as f32).min(1.)
             }
             Stage::Final => 1.,
@@ -179,7 +284,7 @@ impl Nef {
         {
             return false;
         }
-        if stage == Stage::Crossing {
+        if stage.encounter().is_some() {
             self.pending = (self.pending + 10).min(LIMIT);
         } else {
             self.hp = self.hp.saturating_sub(35);
@@ -188,7 +293,7 @@ impl Nef {
     }
 
     pub(crate) fn resonate(&mut self) {
-        self.hp = self.hp.saturating_sub(80);
+        self.hp = self.hp.saturating_sub(40);
         self.cooldown = 9 * HZ;
     }
 }
@@ -204,25 +309,49 @@ fn impact(danger: Danger, players: &mut BTreeMap<PlayerId, Player>, events: &mut
 }
 
 impl Session {
+    pub(crate) fn begin_encounter(&mut self, stage: Stage, events: &mut Vec<Event>) {
+        self.stage = stage;
+        self.nef.elapsed = 0;
+        self.nef.pending = 0;
+        events.push(Event::Omen);
+    }
+
     pub(crate) fn step_nef(&mut self, events: &mut Vec<Event>) {
+        let stage = self.stage;
         let n = &mut self.nef;
-        match self.stage {
-            Stage::Approach
-                if n.wound(Encounter::Bridge).is_none()
-                    && self
-                        .players
-                        .values()
-                        .any(|p| p.hp > 0 && p.pos.y <= TRIGGER && p.pos.x.abs() <= 4.) =>
-            {
-                self.stage = Stage::Crossing;
-                events.push(Event::Omen);
+        let reached =
+            |test: fn(Vec2) -> bool| self.players.values().any(|p| p.hp > 0 && test(p.pos));
+        match stage {
+            Stage::Approach if reached(|p| p.y <= TRIGGER && p.x.abs() <= 4.) => {
+                self.begin_encounter(Stage::Crossing, events);
             }
-            Stage::Crossing => {
+            Stage::Cleared if reached(|p| p.y < -120.) => {
+                self.stage = Stage::Market;
+                events.push(Event::Checkpoint);
+            }
+            Stage::Unlocked if reached(|p| (-177. ..=-176.).contains(&p.y) && p.x.abs() <= 8.) => {
+                self.stage = Stage::CanalReady;
+                events.push(Event::Checkpoint);
+            }
+            Stage::CanalReady
+                if reached(|p| (-175. ..=-130.).contains(&p.y) && p.x.abs() <= 8.) =>
+            {
+                self.begin_encounter(Stage::Flood, events);
+            }
+            Stage::Return if reached(|p| p.x < 4. && p.y > -5.) => {
+                self.stage = Stage::Station;
+                events.push(Event::Checkpoint);
+            }
+            Stage::DockClear if reached(|p| p.x < -12. && p.y < -61.) => {
+                self.stage = Stage::Cabin;
+                events.push(Event::Checkpoint);
+            }
+            Stage::Crossing | Stage::Flood | Stage::Quay => {
                 n.elapsed += 1;
                 if n.elapsed == REVEAL {
                     events.push(Event::Reveal);
                 }
-                for (at, danger) in STRIKES {
+                for &(at, danger) in stage.strikes() {
                     if n.elapsed == at - WARNING {
                         events.push(Event::Warning(danger));
                     }
@@ -231,15 +360,16 @@ impl Session {
                     }
                 }
                 if n.elapsed == END {
-                    n.wounds.entry(Encounter::Bridge).or_insert(n.pending);
+                    let encounter = stage.encounter().unwrap();
+                    n.wounds.entry(encounter).or_insert(n.pending);
                     n.pending = 0;
-                    self.stage = Stage::Cleared;
+                    self.stage = match encounter {
+                        Encounter::Bridge => Stage::Cleared,
+                        Encounter::Canal => Stage::Return,
+                        Encounter::Dock => Stage::DockClear,
+                    };
                     events.push(Event::Calm);
                 }
-            }
-            Stage::Cleared if self.players.values().any(|p| p.hp > 0 && p.pos.y < -120.) => {
-                self.stage = Stage::Cabin;
-                events.push(Event::Checkpoint);
             }
             Stage::Final if n.hp == 0 => {
                 self.stage = Stage::Won;
@@ -254,7 +384,7 @@ impl Session {
                 if n.attack == 2 * HZ {
                     let danger = if n.wave {
                         Danger::Wave
-                    } else if self.players.values().any(|p| p.hp > 0 && p.pos.x < 0.) {
+                    } else if self.players.values().any(|p| p.hp > 0 && p.pos.x < -21.) {
                         Danger::West
                     } else {
                         Danger::East
@@ -265,11 +395,16 @@ impl Session {
                 if n.attack == 5 * HZ
                     && let Some(danger) = n.strike.take()
                 {
+                    n.dodged = self
+                        .players
+                        .values()
+                        .any(|p| p.hp > 0 && !danger.contains(p.pos));
                     impact(danger, &mut self.players, events);
                 }
                 let period = if n.hp < MAX_LIFE / 2 { 11 } else { 13 };
                 if n.attack >= period * HZ {
                     n.attack = 0;
+                    n.dodged = false;
                     n.wave = !n.wave;
                 }
             }

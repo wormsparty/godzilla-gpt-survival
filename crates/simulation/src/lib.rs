@@ -6,7 +6,7 @@ mod prowler;
 use nef::{Danger, Nef};
 
 use glam::{Vec2, Vec3};
-use level::{CACHES, Cache, Kind, chest, clear, solids};
+use level::{CACHES, Cache, Kind, Supply, chest, clear, solids};
 pub use prowler::{Behaviour, Hunter, Prowler};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,7 +23,8 @@ pub const SHOT_TICKS: u32 = HZ / 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PlayerId(pub u32);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Declaration order is the route order, used by the gates and checkpoint validator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Stage {
     #[default]
     Offline,
@@ -33,6 +34,14 @@ pub enum Stage {
     Approach,
     Crossing,
     Cleared,
+    Market,
+    Unlocked,
+    CanalReady,
+    Flood,
+    Return,
+    Station,
+    Quay,
+    DockClear,
     Cabin,
     Final,
     Won,
@@ -43,6 +52,7 @@ impl Stage {
         match self {
             Self::Powered => &[Hunter::Alley],
             Self::Pumping => &[Hunter::Turbines, Hunter::Intake],
+            Self::Market | Self::Unlocked => &[Hunter::Fishery, Hunter::Stores],
             _ => &[],
         }
     }
@@ -134,6 +144,12 @@ pub struct Session {
     pub nef: Nef,
     #[serde(default = "hall_patrols")]
     hall: [Prowler; 2],
+    #[serde(default = "market_patrols")]
+    market: [Prowler; 2],
+}
+
+fn market_patrols() -> [Prowler; 2] {
+    [Hunter::Fishery, Hunter::Stores].map(Prowler::new)
 }
 
 fn hall_patrols() -> [Prowler; 2] {
@@ -150,6 +166,7 @@ impl Default for Session {
             searched: BTreeSet::new(),
             nef: Nef::default(),
             hall: hall_patrols(),
+            market: market_patrols(),
         }
     }
 }
@@ -160,6 +177,8 @@ impl Session {
             Hunter::Alley => &self.prowler,
             Hunter::Turbines => &self.hall[0],
             Hunter::Intake => &self.hall[1],
+            Hunter::Fishery => &self.market[0],
+            Hunter::Stores => &self.market[1],
         }
     }
 
@@ -202,7 +221,7 @@ impl Session {
     }
 
     pub fn save(&self) -> Result<String, ron::Error> {
-        ron::to_string(&(3u32, self))
+        ron::to_string(&(4u32, self))
     }
 
     pub fn load(data: &str) -> Option<Self> {
@@ -214,19 +233,27 @@ impl Session {
         {
             s.stage = Stage::Pumping;
         }
-        ((matches!(version, 2 | 3)
+        // The former test cabin now opens onto the market forecourt.
+        if matches!(version, 2 | 3) && matches!(s.stage, Stage::Cabin | Stage::Final | Stage::Won) {
+            s.stage = Stage::Market;
+            s.nef.leave_test_cabin();
+            for player in s.players.values_mut() {
+                player.pos = Vec2::new(0., -122.);
+            }
+        }
+        ((matches!(version, 2..=4)
             || (version == 1
                 && matches!(s.stage, Stage::Offline | Stage::Powered | Stage::Pumping)))
             && s.nef.valid(s.stage)
-            && s.hall.iter().all(Prowler::valid)
+            && s.hall.iter().chain(&s.market).all(Prowler::valid)
             && s.players.contains_key(&LOCAL)
             && s.players.values().all(|p| {
                 p.pos.is_finite()
                     && p.hp > 0
                     && p.hp <= MAX_HP
                     && p.loaded <= MAGAZINE
-                    && p.kits <= 3
-                    && p.reserve <= 10
+                    && p.kits <= 4
+                    && p.reserve <= 17
                     && p.reloading <= RELOAD_TICKS
                     && p.recoil <= SHOT_TICKS
             })
@@ -283,16 +310,19 @@ impl Session {
             match action {
                 Interaction::Panel(Stage::Offline) => self.stage = Stage::Powered,
                 Interaction::Panel(Stage::Powered) => self.stage = Stage::Pumping,
+                Interaction::Panel(Stage::Market) => self.stage = Stage::Unlocked,
+                Interaction::Panel(Stage::Station) => {
+                    self.begin_encounter(Stage::Quay, &mut events)
+                }
                 Interaction::Panel(Stage::Cabin) => self.start_final(),
                 Interaction::Panel(_) => continue,
                 Interaction::Resonance => self.nef.resonate(),
                 Interaction::Search(cache) => {
                     self.searched.insert(cache);
                     let player = self.players.get_mut(&id).unwrap();
-                    match cache {
-                        Cache::Workshop | Cache::Turbines => player.reserve += 3,
-                        Cache::Bridge => player.reserve += 2,
-                        Cache::Alley | Cache::Intake => player.kits += 1,
+                    match cache.supply() {
+                        Supply::Rounds(count) => player.reserve += count,
+                        Supply::Kit => player.kits += 1,
                     }
                 }
             }
@@ -331,6 +361,7 @@ impl Session {
                         self.stage,
                         &mut self.prowler,
                         &mut self.hall,
+                        &mut self.market,
                         shot,
                         player.pos,
                         &mut events,
@@ -351,11 +382,11 @@ impl Session {
             events.push(Event::Checkpoint);
         }
         for &id in self.stage.hunters() {
-            let hunter = id.get_mut(&mut self.prowler, &mut self.hall);
+            let hunter = id.get_mut(&mut self.prowler, &mut self.hall, &mut self.market);
             let heard = noise
                 .filter(|(pos, range)| hunter.pos.distance(*pos) <= *range)
                 .map(|(pos, _)| pos);
-            hunter.step(id, &mut self.players, heard, &mut events);
+            hunter.step(id, self.stage, &mut self.players, heard, &mut events);
         }
         self.step_nef(&mut events);
         self.tick += 1;

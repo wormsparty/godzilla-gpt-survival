@@ -208,8 +208,9 @@ fn mix(
     let s = &station.session;
     let heat = s.nef.intensity(s.stage);
     let music = heat > 0. && s.stage != Stage::Won;
-    let silence =
-        s.stage == Stage::Won || (s.stage == Stage::Crossing && !music) || s.player(LOCAL).hp == 0;
+    let silence = s.stage == Stage::Won
+        || (s.stage.encounter().is_some() && !music)
+        || s.player(LOCAL).hp == 0;
     let paused = !controls.captured || controls.binding.is_some();
     let gain = if s.nef.warning(s.stage).is_some() {
         0.28

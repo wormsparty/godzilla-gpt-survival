@@ -11,7 +11,16 @@ pub enum Kind {
     BridgeDoor,
     Span,
     Barrier,
+    MarketDoor,
+    Shutter,
+    Grille,
+    FloodDoor,
+    StationDoor,
+    LockDoor,
+    QuayDoor,
     CabinDoor,
+    Stall,
+    Shelter(u8),
     Rail,
     Resonator,
     Pump,
@@ -45,8 +54,10 @@ pub const BLOCKS: &[Block] = &[
     block(Floor, [0., -0.1, -7.], [10., 0.2, 24.]),
     block(Ceiling, [0., 4.1, 0.], [10., 0.2, 10.]),
     block(Wall, [0., 2., 5.2], [10.8, 4., 0.4]),
-    block(Wall, [-5.2, 2., 0.], [0.4, 4., 10.]),
-    block(Wall, [5.2, 2., 0.], [0.4, 4., 10.]),
+    block(Wall, [-5.2, 2., -2.], [0.4, 4., 6.]),
+    block(LockDoor, [-5.2, 2., 3.], [0.4, 4., 4.]),
+    block(Wall, [5.2, 2., 1.5], [0.4, 4., 7.]),
+    block(StationDoor, [5.2, 2., -3.5], [0.4, 4., 3.]),
     block(Wall, [-3.6, 2., -5.], [4.2, 4., 0.4]),
     block(Wall, [3.45, 2., -5.], [3.9, 4., 0.4]),
     block(Wall, [0., 3.5, -5.], [3., 1., 0.4]),
@@ -93,20 +104,77 @@ pub const BLOCKS: &[Block] = &[
     block(Rail, [4.1, 0.45, -92.], [0.2, 0.9, 54.]),
     block(Ceiling, [-2.5, 3.4, -92.], [3., 0.2, 30.]),
     block(Ceiling, [0., 3.4, -113.], [8., 0.2, 12.]),
-    block(CabinDoor, [0., 1.75, -119.], [8., 3.5, 0.3]),
-    block(Wall, [-5., 1.75, -119.], [2., 3.5, 0.3]),
-    block(Wall, [5., 1.75, -119.], [2., 3.5, 0.3]),
-    block(Floor, [0., -0.1, -124.5], [12., 0.2, 11.]),
-    block(Rail, [-6.1, 0.5, -124.5], [0.2, 1., 11.]),
-    block(Rail, [6.1, 0.5, -124.5], [0.2, 1., 11.]),
-    block(Rail, [0., 0.5, -130.1], [12., 1., 0.2]),
-    block(Panel(Stage::Cabin), [0., 1., -129.6], [1., 2., 0.4]),
-    block(Resonator, [-4., 0.65, -128.], [1., 1.3, 0.9]),
-    block(Resonator, [4., 0.65, -128.], [1., 1.3, 0.9]),
+    block(MarketDoor, [0., 1.75, -119.], [8., 3.5, 0.3]),
+    // From the bridge head, the market lies north and the return quay runs south.
+    block(Floor, [5., -0.1, -124.5], [26., 0.2, 11.]),
+    block(Wall, [-6., 2., -119.], [4., 4., 0.4]),
+    block(Wall, [7., 2., -119.], [6., 4., 0.4]),
+    block(Grille, [14., 2., -119.], [8., 4., 0.4]),
+    block(Wall, [13., 3., -130.], [10., 6., 0.4]),
+    block(Floor, [0., -0.1, -154.], [16., 0.2, 48.]),
+    block(Wall, [-8.2, 4., -148.5], [0.4, 8., 59.]),
+    block(Rail, [8.1, 1., -154.], [0.2, 2., 48.]),
+    block(Ceiling, [-6., 3.6, -154.], [4., 0.2, 48.]),
+    block(Shutter, [0., 2., -178.], [16., 4., 0.4]),
+    // Fish market. Back aisles behind the counters hold two guarded supplies.
+    block(Floor, [0., -0.1, -207.], [28., 0.2, 58.]),
+    block(Ceiling, [0., 7.1, -207.], [28., 0.2, 58.]),
+    block(Wall, [-11., 3.5, -178.], [6., 7., 0.4]),
+    block(Wall, [11., 3.5, -178.], [6., 7., 0.4]),
+    block(Wall, [-14.2, 3.5, -207.], [0.4, 7., 58.]),
+    block(Wall, [14.2, 3.5, -207.], [0.4, 7., 58.]),
+    block(Wall, [0., 3.5, -236.2], [28., 7., 0.4]),
+    block(Stall, [-5., 1., -189.], [18., 2., 3.]),
+    block(Stall, [5., 1., -204.], [18., 2., 3.]),
+    block(Stall, [-5., 1., -219.], [18., 2., 3.]),
+    block(Crate, [0., 1.3, -196.], [12., 2.6, 2.]),
+    block(Crate, [0., 1.3, -211.], [12., 2.6, 2.]),
+    block(Panel(Stage::Market), [0., 1., -235.6], [1., 2., 0.4]),
+    // Return through the loading docks to the original control room.
+    block(Floor, [14., -0.1, -60.5], [8., 0.2, 117.]),
+    block(Rail, [18.1, 0.6, -66.], [0.2, 1.2, 128.]),
+    block(Rail, [9.9, 0.6, -62.], [0.2, 1.2, 114.]),
+    block(Crate, [12., 1.3, -100.], [4., 2.6, 6.]),
+    block(Crate, [16., 1.3, -79.], [4., 2.6, 6.]),
+    block(Crate, [12., 1.3, -56.], [4., 2.6, 6.]),
+    block(Ceiling, [14., 4., -37.], [8., 0.2, 10.]),
+    block(FloodDoor, [14., 2., -32.], [8., 4., 0.4]),
+    block(Floor, [7.5, -0.1, -3.5], [5., 0.2, 3.]),
+    block(Wall, [7.5, 2., -5.], [5., 4., 0.4]),
+    block(Wall, [11.5, 2., -2.], [13., 4., 0.4]),
+    // The lock console is reached through the west door of the station.
+    block(Floor, [-8.5, -0.1, 3.], [7., 0.2, 4.]),
+    block(Wall, [-8.5, 2., 1.], [7., 4., 0.4]),
+    block(Wall, [-17.5, 2., 5.2], [25., 4., 0.4]),
+    block(Floor, [-21., -0.1, -27.5], [18., 0.2, 65.]),
+    block(Rail, [-11.9, 0.6, -29.5], [0.2, 1.2, 61.]),
+    block(Rail, [-30.1, 0.6, -27.5], [0.2, 1.2, 65.]),
+    block(Panel(Stage::Station), [-15., 1., -0.6], [1., 2., 0.4]),
+    block(QuayDoor, [-21., 2., -3.], [18., 4., 0.4]),
+    block(Shelter(0), [-15., 3.5, -11.], [6., 0.3, 12.]),
+    block(Shelter(1), [-27., 3.5, -25.], [6., 0.3, 12.]),
+    block(Shelter(2), [-15., 3.5, -39.], [6., 0.3, 12.]),
+    block(Ceiling, [-21., 5., -57.], [18., 0.3, 6.]),
+    block(CabinDoor, [-21., 2.5, -60.], [18., 5., 0.4]),
+    // The rear of the cabin is above the high water line.
+    block(Floor, [-21., -0.1, -68.], [18., 0.2, 16.]),
+    block(Rail, [-30.1, 0.5, -68.], [0.2, 1., 16.]),
+    block(Rail, [-11.9, 0.5, -68.], [0.2, 1., 16.]),
+    block(Rail, [-21., 0.5, -76.1], [18., 1., 0.2]),
+    block(Ceiling, [-21., 5., -63.], [18., 0.3, 6.]),
+    block(Panel(Stage::Cabin), [-21., 1., -75.6], [1., 2., 0.4]),
+    block(Resonator, [-25., 0.65, -73.], [1., 1.3, 0.9]),
+    block(Resonator, [-17., 0.65, -73.], [1., 1.3, 0.9]),
 ];
 
 pub fn at_resonator(pos: Vec2) -> bool {
-    Vec2::new(pos.x.abs(), pos.y).distance(Vec2::new(4., -128.)) <= 2.
+    Vec2::new((pos.x + 21.).abs(), pos.y).distance(Vec2::new(4., -73.)) <= 2.
+}
+
+// Two sloping approaches to the raised east gallery.
+pub fn elevation(pos: Vec2) -> f32 {
+    let ramp = (pos.y + 178.).min(-130. - pos.y) * 0.2;
+    ramp.min((pos.x - 2.) * 0.55).clamp(0., 1.1)
 }
 
 impl Kind {
@@ -120,7 +188,14 @@ impl Kind {
                 Stage::Offline | Stage::Powered | Stage::Pumping | Stage::Approach
             ),
             Barrier => !Span.present(stage),
-            CabinDoor => !matches!(stage, Stage::Cleared | Stage::Cabin),
+            MarketDoor => stage < Stage::Cleared,
+            Shutter => stage >= Stage::CanalReady,
+            Grille => stage < Stage::Unlocked,
+            FloodDoor | StationDoor => stage < Stage::Return,
+            LockDoor => stage < Stage::Station || stage == Stage::Quay,
+            QuayDoor => stage < Stage::Quay,
+            Shelter(_) => stage <= Stage::Quay,
+            CabinDoor => !matches!(stage, Stage::DockClear | Stage::Cabin),
             _ => true,
         }
     }
@@ -140,19 +215,45 @@ pub enum Cache {
     Turbines,
     Intake,
     Bridge,
+    Fishery,
+    Stores,
+    Wharf,
+    Gantry,
 }
 
-pub const CACHES: [Cache; 5] = [
+pub const CACHES: [Cache; 9] = [
     Cache::Workshop,
     Cache::Alley,
     Cache::Turbines,
     Cache::Intake,
     Cache::Bridge,
+    Cache::Fishery,
+    Cache::Stores,
+    Cache::Wharf,
+    Cache::Gantry,
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Supply {
+    Kit,
+    Rounds(u8),
+}
+
 impl Cache {
+    pub fn supply(self) -> Supply {
+        match self {
+            Self::Alley | Self::Intake | Self::Stores => Supply::Kit,
+            Self::Workshop | Self::Turbines | Self::Fishery => Supply::Rounds(3),
+            Self::Bridge | Self::Wharf | Self::Gantry => Supply::Rounds(2),
+        }
+    }
+
     pub fn position(self) -> Vec2 {
         match self {
+            Self::Fishery => Vec2::new(2., -200.),
+            Self::Stores => Vec2::new(-2., -215.),
+            Self::Wharf => Vec2::new(16.8, -58.),
+            Self::Gantry => Vec2::new(-28., -48.),
             Self::Workshop => Vec2::new(4.25, -2.1),
             Self::Bridge => Vec2::new(3.2, -99.),
             Self::Turbines => Vec2::new(0., -37.9),
@@ -189,5 +290,5 @@ pub(crate) fn clear(stage: Stage, from: Vec3, to: Vec3, padding: f32) -> bool {
 }
 
 pub(crate) fn chest(pos: Vec2) -> Vec3 {
-    Vec3::new(pos.x, 1.15, pos.y)
+    Vec3::new(pos.x, 1.15 + elevation(pos), pos.y)
 }

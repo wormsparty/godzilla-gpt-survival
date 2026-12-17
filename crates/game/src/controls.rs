@@ -1,6 +1,6 @@
 use crate::{Station, camera};
 use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*};
-use simulation::{Input, Shot};
+use simulation::{Input, Shot, Stage};
 
 pub const ACTIONS: [&str; 11] = [
     "Avancer",
@@ -67,8 +67,15 @@ impl Controls {
         self.keys == DEFAULT_KEYS
     }
 
-    pub fn reset_view(&mut self) {
+    pub fn reset_view(&mut self, stage: Stage) {
+        // Face the exit, away from the shutter that just closed behind us.
+        let yaw = match stage {
+            Stage::CanalReady => std::f32::consts::PI,
+            Stage::Station => 2.25,
+            _ => 0.,
+        };
         *self = Self {
+            yaw,
             keys: self.keys,
             captured: self.captured,
             shake_enabled: self.shake_enabled,
@@ -219,7 +226,8 @@ mod tests {
             press(&mut controls, *key);
         }
         assert_eq!(controls.binding, None);
-        controls.reset_view();
+        controls.reset_view(Stage::CanalReady);
+        assert_eq!(controls.yaw, std::f32::consts::PI);
         assert_eq!(controls.keys[0], KeyCode::ArrowUp);
     }
 }

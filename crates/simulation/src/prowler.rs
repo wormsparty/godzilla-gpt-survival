@@ -9,13 +9,23 @@ pub enum Hunter {
     Alley,
     Turbines,
     Intake,
+    Fishery,
+    Stores,
 }
 
 impl Hunter {
-    pub const ALL: [Self; 3] = [Self::Alley, Self::Turbines, Self::Intake];
+    pub const ALL: [Self; 5] = [
+        Self::Alley,
+        Self::Turbines,
+        Self::Intake,
+        Self::Fishery,
+        Self::Stores,
+    ];
 
     fn patrol(self) -> [Vec2; 2] {
         match self {
+            Self::Fishery => [Vec2::new(-2., -200.), Vec2::new(2., -200.)],
+            Self::Stores => [Vec2::new(2., -215.), Vec2::new(-2., -215.)],
             Self::Alley => [Vec2::new(0., -10.65), Vec2::new(0., -13.1)],
             Self::Turbines => [Vec2::new(-2., -36.7), Vec2::new(2., -36.7)],
             Self::Intake => [Vec2::new(2., -50.7), Vec2::new(-2., -50.7)],
@@ -26,11 +36,14 @@ impl Hunter {
         self,
         alley: &'a mut Prowler,
         hall: &'a mut [Prowler; 2],
+        market: &'a mut [Prowler; 2],
     ) -> &'a mut Prowler {
         match self {
             Self::Alley => alley,
             Self::Turbines => &mut hall[0],
             Self::Intake => &mut hall[1],
+            Self::Fishery => &mut market[0],
+            Self::Stores => &mut market[1],
         }
     }
 }
@@ -39,6 +52,7 @@ pub(super) fn shoot(
     stage: Stage,
     alley: &mut Prowler,
     hall: &mut [Prowler; 2],
+    market: &mut [Prowler; 2],
     shot: Shot,
     pos: Vec2,
     events: &mut Vec<Event>,
@@ -50,7 +64,7 @@ pub(super) fn shoot(
         .hunters()
         .iter()
         .filter_map(|&id| {
-            let enemy = id.get_mut(alley, hall);
+            let enemy = id.get_mut(alley, hall, market);
             if enemy.hp == 0 {
                 return None;
             }
@@ -70,7 +84,7 @@ pub(super) fn shoot(
     if !clear(stage, shot.origin, hit, 0.) || !clear(stage, chest(pos) + Vec3::Y * 0.24, hit, 0.) {
         return false;
     }
-    let enemy = id.get_mut(alley, hall);
+    let enemy = id.get_mut(alley, hall, market);
     enemy.hp -= 1;
     if enemy.hp == 0 {
         enemy.windup = 0;
@@ -135,6 +149,7 @@ impl Prowler {
     pub(super) fn step(
         &mut self,
         id: Hunter,
+        stage: Stage,
         players: &mut BTreeMap<PlayerId, Player>,
         noise: Option<Vec2>,
         events: &mut Vec<Event>,
@@ -142,11 +157,6 @@ impl Prowler {
         if self.hp == 0 {
             return;
         }
-        let stage = if id == Hunter::Alley {
-            Stage::Powered
-        } else {
-            Stage::Pumping
-        };
         let visible = |a, b| clear(stage, chest(a), chest(b), 0.);
         let patrol = id.patrol();
         if self.windup > 0 {
@@ -231,6 +241,26 @@ fn waypoint(stage: Stage, from: Vec2, goal: Vec2) -> Vec2 {
     let open = |a, b| clear(stage, chest(a), chest(b), RADIUS - 0.001);
     if open(from, goal) {
         return goal;
+    }
+    if matches!(stage, Stage::Market | Stage::Unlocked) {
+        return search(
+            from,
+            [
+                goal,
+                Vec2::new(0., -181.),
+                Vec2::new(9., -184.),
+                Vec2::new(9., -193.),
+                Vec2::new(-9., -193.),
+                Vec2::new(9., -200.),
+                Vec2::new(-9., -200.),
+                Vec2::new(-9., -208.),
+                Vec2::new(9., -208.),
+                Vec2::new(-9., -215.),
+                Vec2::new(9., -215.),
+                Vec2::new(9., -225.),
+            ],
+            open,
+        );
     }
     if stage == Stage::Pumping {
         return search(

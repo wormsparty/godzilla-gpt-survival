@@ -2,7 +2,7 @@ use crate::{Controls, Station, controls::ACTIONS};
 use bevy::prelude::*;
 use simulation::{
     Behaviour, Interaction, LOCAL, Stage,
-    level::Cache,
+    level::{Cache, Supply},
     nef::{Danger, REVEAL},
 };
 
@@ -152,7 +152,13 @@ pub fn update(
     let area = match stage {
         Stage::Offline | Stage::Powered => "07  /  STATION DE POMPAGE",
         Stage::Approach | Stage::Crossing | Stage::Cleared => "09  /  PASSERELLE",
-        Stage::Cabin | Stage::Final | Stage::Won => "10  /  CALE SÈCHE",
+        Stage::Market | Stage::Unlocked if p.pos.y < -178. => "11  /  MARCHÉ COUVERT",
+        Stage::Market | Stage::Unlocked | Stage::CanalReady | Stage::Flood | Stage::Return => {
+            "10  /  RUE DU CANAL"
+        }
+        Stage::Station if p.pos.x > -5. => "07  /  STATION DE POMPAGE",
+        Stage::Station | Stage::Quay | Stage::DockClear => "12  /  ÉCLUSE",
+        Stage::Cabin | Stage::Final | Stage::Won => "13  /  CALE SÈCHE",
         _ => "08  /  HALLE DES TURBINES",
     };
     let objective = match stage {
@@ -164,8 +170,23 @@ pub fn update(
         Stage::Crossing if n.elapsed < REVEAL => "Traverser le canal",
         Stage::Crossing if p.pos.y < -107. => "À couvert   /   Sas sous pression",
         Stage::Crossing => "Gagner l’abri au bout de la ligne verte",
-        Stage::Cleared => "Entrer dans la cabine de la cale",
-        Stage::Cabin => "Final de test   /   Fermer les portes",
+        Stage::Cleared => "Rejoindre le marché au-delà du sas",
+        Stage::Market if p.pos.y > -178. => "Suivre la voie couverte jusqu’au marché",
+        Stage::Market => "Atteindre la commande au fond des halles",
+        Stage::Unlocked => "Revenir par les étals jusqu’à la rue du canal",
+        Stage::CanalReady => "Rejoindre la station par la grille du canal",
+        Stage::Flood | Stage::Return if p.pos.y < -130. => "Longer l’abri jusqu’au carrefour",
+        Stage::Flood | Stage::Return if p.pos.x < 10. => {
+            "Prendre la grille à gauche de la passerelle"
+        }
+        Stage::Flood if p.pos.y > -42. => "Rester sous l’auvent   /   Sas sous pression",
+        Stage::Flood | Stage::Return => "Longer les entrepôts jusqu’à la station",
+        Stage::Station if p.pos.x > -5. => "Porte à côté de la pompe verte",
+        Stage::Station => "Ouvrir l’écluse au tableau jaune",
+        Stage::Quay if p.pos.y < -54. => "À couvert   /   Cabine sous pression",
+        Stage::Quay => "Courir sous le portique au bout du quai",
+        Stage::DockClear => "Entrer dans la cabine sous le portique",
+        Stage::Cabin => "Fermer les portes au tableau central",
         Stage::Final if n.open(stage) => "Viser la membrane ou activer une borne",
         Stage::Final => "Éviter la zone rayée",
         Stage::Won => "La Nef est tombée",
@@ -196,13 +217,15 @@ pub fn update(
         let prompt = match action {
             Interaction::Panel(Stage::Offline) => "Mettre sous tension",
             Interaction::Panel(Stage::Powered) => "Relancer les pompes",
+            Interaction::Panel(Stage::Market) => "Déverrouiller la grille du canal",
+            Interaction::Panel(Stage::Station) => "Ouvrir l’écluse",
             Interaction::Panel(Stage::Cabin) => "Fermer les portes de la cale",
             Interaction::Panel(_) => "Activer le tableau",
             Interaction::Resonance => "Déclencher la résonance",
-            Interaction::Search(Cache::Workshop | Cache::Turbines | Cache::Bridge) => {
-                "Fouiller la caisse de munitions"
-            }
-            Interaction::Search(Cache::Alley | Cache::Intake) => "Fouiller la trousse médicale",
+            Interaction::Search(cache) => match cache.supply() {
+                Supply::Kit => "Fouiller la trousse médicale",
+                Supply::Rounds(_) => "Fouiller la caisse de munitions",
+            },
         };
         format!("[ {} ]  {prompt}", key(5))
     } else if controls.inventory {
@@ -234,7 +257,13 @@ pub fn update(
         match danger {
             Danger::Rear if danger.contains(p.pos) => "Rupture !   /   Courez vers l’abri",
             Danger::Deck if danger.contains(p.pos) => "Impact !   /   Rejoignez la ligne verte",
-            Danger::West | Danger::East if danger.contains(p.pos) => {
+            Danger::Flood if danger.contains(p.pos) => "Vague !   /   Courez sous l’abri vert",
+            Danger::Awning(_) | Danger::Wash if danger.contains(p.pos) => {
+                "Courez vers le portique !"
+            }
+            Danger::PierWest | Danger::PierEast | Danger::West | Danger::East
+                if danger.contains(p.pos) =>
+            {
                 "Impact !   /   Changez de côté"
             }
             Danger::Wave if danger.contains(p.pos) => "Vague !   /   Reculez vers la porte",
@@ -250,9 +279,13 @@ pub fn update(
         "Touché"
     } else if station.notice_ticks > 0 {
         station.notice
-    } else if stage == Stage::Crossing && n.open(stage) {
+    } else if stage.encounter().is_some() && n.open(stage) {
         if n.can_aim(stage, p.pos) {
             "Visez la membrane lumineuse"
+        } else if stage == Stage::Flood {
+            "Angle de tir sur la galerie haute jaune"
+        } else if stage == Stage::Quay {
+            "Angle de tir près de la rambarde jaune à gauche"
         } else if p.pos.y < -92. {
             "Angle de tir en arrière sur le marquage jaune"
         } else {
@@ -265,10 +298,14 @@ pub fn update(
         "Caisse de munitions sur la passerelle exposée"
     } else if stage == Stage::Final && n.open(stage) && n.cooldown == 0 {
         "Résonance prête   /   Approchez d’une borne latérale"
+    } else if stage == Stage::Final && n.open(stage) {
+        "Bornes en recharge   /   Tir possible"
     } else if chasing {
         "Le rôdeur vous poursuit"
     } else if investigating {
         "Le rôdeur a entendu un bruit"
+    } else if stage == Stage::Market && (-189. ..-178.).contains(&p.pos.y) {
+        "Suivez la ligne verte au pas   /   Réserves derrière les étals"
     } else if stage == Stage::Pumping && (-26. ..-20.).contains(&p.pos.y) {
         "Marchez à couvert   /   Les rôdeurs entendent la course"
     } else if stage == Stage::Powered && danger && p.pos.y > -7. {
@@ -372,5 +409,5 @@ pub fn gauge(
         Display::None
     };
     bar.width = percent(n.hp as f32 * 100. / simulation::nef::MAX_LIFE as f32);
-    text.0 = format!("LA NEF    {} / {} PV", n.hp, n.initial);
+    text.0 = format!("LA NEF    {} / {} PV", n.hp, simulation::nef::MAX_LIFE);
 }
