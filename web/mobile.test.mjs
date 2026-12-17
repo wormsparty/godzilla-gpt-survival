@@ -13,15 +13,44 @@ try {
     deviceScaleFactor: 3, isMobile: true, hasTouch: true
   });
   const errors = [];
+  const requests = [];
+  page.on("request", request => requests.push(request.url()));
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", msg => { if (msg.type() === "error") console.error(msg.text()); });
   page.setDefaultTimeout(60000);
-  await page.route("**/game_bg.wasm", route => route.fulfill({ status: 503 }));
-  await page.goto("http://127.0.0.1:8317/");
+  const root = "http://127.0.0.1:8317/";
+  // If the new release is also missing, stop after one automatic retry.
+  await page.route("**/game_bg.wasm", route => route.fulfill({ status: 404 }));
+  await page.goto(root);
   await page.getByText(/Impossible de démarrer/).waitFor();
+  assert.equal(requests.filter(url => url.endsWith("/game_bg.wasm")).length, 2);
   await page.unroute("**/game_bg.wasm");
+  await page.route("**/game_bg.wasm", route => route.fulfill({ status: 503 }));
+  await page.goto(root);
+  await page.getByText(/Impossible de démarrer/).waitFor();
+  assert.equal(page.url(), root);
+  await page.unroute("**/game_bg.wasm");
+
+  // Simulate cached HTML after Pages has replaced the previous release.
+  const release = await page.getAttribute("base", "href");
+  assert.match(release, /^\.\/build-\d+-\d+\/$/);
+  const base = new URL(release, root).href;
+  await page.route(root, async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(release, "./obsolete/");
+    await route.fulfill({ response, body });
+  }, { times: 1 });
+  requests.length = 0;
   await page.getByRole("button", { name: "Réessayer" }).tap();
-  await page.locator("#status").waitFor({ state: "hidden" });
+  await page.locator("#home").waitFor();
+  assert.equal(await page.isHidden("#status"), true);
+  assert.equal(page.url(), root);
+  assert.ok(requests.includes(root + "obsolete/game.js"));
+  assert.equal(requests.filter(url => url.startsWith(root + "?ecluses_retry=")).length, 1);
+  for (const file of ["game.css", "game.js", "touch.js", "game_bg.wasm"]) {
+    assert.ok(requests.includes(base + file), file);
+    assert.ok(!requests.includes(root + file), file);
+  }
   await page.tap("#home [data-key=options]");
   await page.tap("#options [data-key=back]");
   await page.tap("#home [data-key=restart]");

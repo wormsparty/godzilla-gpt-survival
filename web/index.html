@@ -2,6 +2,8 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
+  <!-- Pages points every relative asset URL at the same release. -->
+  <base href="./">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <link rel="license" href="./LiberationMono-LICENSE.txt" title="Liberation Mono">
   <link rel="stylesheet" href="./game.css">
@@ -87,20 +89,42 @@
     window.addEventListener("game-ready", () => {
       clearTimeout(timeout);
       statusPanel.hidden = true;
+      const url = new URL(location.href);
+      if (url.searchParams.has("ecluses_retry")) {
+        url.searchParams.delete("ecluses_retry");
+        history.replaceState(history.state, "", url);
+      }
     }, { once: true });
-    document.querySelector("#game").addEventListener("webglcontextlost", () =>
+    const canvas = document.querySelector("#game");
+    function noWebGL() {
+      fail("WebGL 2 est indisponible. Essayez un navigateur avec accélération graphique.");
+    }
+    canvas.addEventListener("webglcontextcreationerror", noWebGL);
+    canvas.addEventListener("webglcontextlost", () =>
       fail("Le contexte graphique a été perdu. Fermez les autres onglets puis réessayez."));
   </script>
   <script type="module">
+    // A cached HTML page may refer to a release that Pages no longer serves.
+    // Request fresh HTML once, preserving the deployment path and other parameters.
+    function refreshRelease(error) {
+      const url = new URL(location.href);
+      if (url.searchParams.has("ecluses_retry")) throw error;
+      url.searchParams.set("ecluses_retry", Date.now());
+      location.replace(url);
+    }
+
     async function load() {
       if (!window.WebAssembly) return fail("Ce navigateur ne prend pas en charge WebAssembly.");
-      const gl = document.createElement("canvas").getContext("webgl2");
-      if (!gl) return fail("WebGL 2 est indisponible. Essayez un navigateur avec accélération graphique.");
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      if (!window.WebGL2RenderingContext) return noWebGL();
 
-      const { default: init } = await import("./game.js");
+      const game = await import("./game.js").catch(refreshRelease);
+      if (!game) return;
+      if (!document.querySelector('link[rel="stylesheet"]').sheet) {
+        return refreshRelease(new Error("game.css indisponible"));
+      }
       progress("Téléchargement du jeu…");
       const response = await fetch("./game_bg.wasm");
+      if (response.status === 404) return refreshRelease(new Error("HTTP 404"));
       if (!response.ok) throw new Error("HTTP " + response.status);
       let module_or_path = response;
       // GitHub Pages serves gzip. Count decoded bytes, not the compressed Content-Length.
@@ -116,7 +140,7 @@
         }));
         module_or_path = new Response(stream, { headers: { "Content-Type": "application/wasm" } });
       }
-      await init({ module_or_path });
+      await game.default({ module_or_path });
       // Bevy creates the renderer asynchronously. Wait for its first frame.
     }
     load().catch(error => fail("Impossible de démarrer le jeu. Vérifiez la connexion et la mémoire disponible.", error));

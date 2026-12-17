@@ -58,7 +58,11 @@ Le format 4 conserve les patrouilles, les stocks, les caches fouillées, les ble
 
 Dans les [paramètres Pages du dépôt](https://github.com/wormsparty/godzilla-gpt-survival/settings/pages), sélectionner **GitHub Actions** comme source de publication. [Guide GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
 
-Le [workflow Pages](.github/workflows/pages.yml) teste la simulation, vérifie sa portabilité et compile le jeu en WebAssembly. Il utilise la version de `wasm-bindgen` de `Cargo.lock` pour générer le module JavaScript et retirer la section des noms de fonctions du fichier WebAssembly. Avant publication, [le test tactile](web/mobile.test.mjs) vérifie dans Chrome le démarrage, les menus, la visée et la reprise sans capture de souris. Cette émulation ne mesure ni la mémoire disponible ni la fluidité sur téléphone. Les chemins relatifs permettent de servir le jeu dans le sous-répertoire du dépôt.
+Le [workflow Pages](.github/workflows/pages.yml) teste la simulation, vérifie sa portabilité et compile le jeu en WebAssembly. Il utilise la version de `wasm-bindgen` de `Cargo.lock` pour générer le module JavaScript et retirer la section des noms de fonctions du fichier WebAssembly.
+
+Chaque publication regroupe `game.css`, `game.js`, `touch.js` et `game_bg.wasm` dans un répertoire propre à l’exécution de GitHub Actions. La balise `<base>` de la page pointe vers ce répertoire pour éviter de mélanger plusieurs versions en cache. Si une page en cache référence des fichiers qui ont disparu, le navigateur redemande automatiquement la page une seule fois. L’adresse du jeu et les sauvegardes restent inchangées.
+
+Avant publication, [le test tactile](web/mobile.test.mjs) vérifie dans Chrome la récupération après une mise à jour, le démarrage, les menus, la visée et la reprise sans capture de souris. Cette émulation ne mesure ni la mémoire disponible ni la fluidité sur téléphone.
 
 - Une demande de fusion vers `main` vérifie la construction du site.
 - Un envoi sur `main` ou un lancement manuel depuis cette branche déploie le site après une construction réussie.
