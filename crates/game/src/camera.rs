@@ -9,6 +9,7 @@ use simulation::{LOCAL, Stage, level::solids};
 pub fn spawn(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
+        SpatialListener::new(0.5),
         Msaa::Off,
         Tonemapping::ReinhardLuminance,
         DistanceFog {
@@ -36,6 +37,16 @@ fn camera_offset(pivot: Vec3, rotation: Quat, aiming: bool, stage: Stage) -> Vec
         .filter_map(|b| ray.aabb_intersection_at(&Aabb3d::new(b.center, b.size * 0.5 + 0.16)))
         .fold(ray.max, f32::min);
     direction * length
+}
+
+pub fn view(session: &simulation::Session, yaw: f32, pitch: f32, aiming: bool) -> (Vec3, Quat) {
+    let pos = session.position(LOCAL);
+    let pivot = Vec3::new(pos.x, 1.61, pos.y);
+    let rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
+    (
+        pivot + camera_offset(pivot, rotation, aiming, session.stage),
+        rotation,
+    )
 }
 
 type BodyFilter = (With<Technician>, Without<Camera3d>);

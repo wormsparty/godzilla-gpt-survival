@@ -2,7 +2,7 @@
 
 ## Cadre à respecter
 
-Le jalon 1 est implémenté. Poursuivre avec le jalon 2 lors de la prochaine demande de développement. Garder chaque jalon jouable et mettre à jour le plan lorsque des décisions sont validées.
+Les jalons 1 et 2 sont implémentés. Poursuivre avec le jalon 3 lors de la prochaine demande de développement. Garder chaque jalon jouable et mettre à jour le plan lorsque des décisions sont validées.
 
 - **Première livraison** — Jeu solo sur ordinateur, en Rust, en 3D temps réel, à la troisième personne avec caméra à l'épaule.
 - **Durée retenue** — Viser 30 à 45 minutes pour une première partie complète, dans un quartier dense avec un affrontement final. Le prototype sera plus court.
@@ -90,10 +90,14 @@ Repères techniques pour l'implémentation future — [pas fixe et interpolation
 ## Jalons et critères de validation
 
 1. **Socle jouable (implémenté).** Créer l'espace Cargo et une pièce en volumes simples reliée à une ruelle. Intégrer déplacement, caméra, collisions et interaction. Vérifier que la visée reste libre en angle fermé et que les déplacements restent cohérents à différentes fréquences d'affichage.
-2. **Boucle de survie.** Ajouter le rôdeur, la fouille, les consommables, les blessures et la reprise au point de contrôle. Valider deux parcours du même lieu, en évitant l'ennemi puis en le combattant. Vérifier les stocks après reprise.
+2. **Boucle de survie (implémentée).** Ajouter le rôdeur, la fouille, les consommables, les blessures et la reprise au point de contrôle. Valider deux parcours du même lieu, en évitant l'ennemi puis en le combattant. Vérifier les stocks après reprise.
 3. **Prototype de 8 à 12 minutes.** Relier la station à la passerelle. Intégrer la première irruption avec géant animé provisoire, changement de rendu, musique synchronisée et retrait. Ajouter un accès de test au final simplifié. Vérifier qu'une fuite comme une prise de risque permettent de progresser et que les PV du final diffèrent effectivement.
 4. **Quartier complet.** Construire le marché, le retour au canal, l'écluse et la cale. Intégrer les deux autres apparitions et le combat final. Tester le trajet aller-retour, les déclencheurs franchis plusieurs fois, les morts en pleine séquence et une victoire sans ressources à l'entrée du final.
 5. **Finition sur ordinateur.** Finaliser modèles, cheveux, animations, ombrage, musique, mixage, options et menus. Mesurer les temps d'image pendant les apparitions sur une machine de référence documentée. Viser 60 images/s en 1080p. Faire chronométrer des premières parties sans aide et ajuster la durée, les ressources et les ouvertures. Tester l'exécutable optimisé avec ses ressources hors de l'arborescence de développement.
+
+### Bilan du jalon 2
+
+La galerie couverte à gauche permet de contourner la patrouille au pas. Le point de contrôle est enregistré à l’ouverture du sas. La réserve de la station contient trois cartouches et celle de la ruelle un kit. Les deux parcours, les stocks et les reprises après mort sont consignés dans le [bilan des essais](README.md#bilan-du-jalon-2). Le lancement natif Wayland est vérifié. Les valeurs de combat et le mixage sont provisoires.
 
 ### Vérifications à conserver
 

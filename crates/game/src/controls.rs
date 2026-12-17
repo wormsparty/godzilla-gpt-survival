@@ -1,7 +1,8 @@
+use crate::{Station, camera};
 use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*};
-use simulation::Input;
+use simulation::{Input, Shot};
 
-pub const ACTIONS: [&str; 7] = [
+pub const ACTIONS: [&str; 11] = [
     "Avancer",
     "Reculer",
     "Gauche",
@@ -9,8 +10,12 @@ pub const ACTIONS: [&str; 7] = [
     "Courir",
     "Interagir",
     "Viser",
+    "Tirer",
+    "Recharger",
+    "Se soigner",
+    "Inventaire",
 ];
-const DEFAULT_KEYS: [KeyCode; 7] = [
+const DEFAULT_KEYS: [KeyCode; 11] = [
     KeyCode::KeyW,
     KeyCode::KeyS,
     KeyCode::KeyA,
@@ -18,6 +23,10 @@ const DEFAULT_KEYS: [KeyCode; 7] = [
     KeyCode::ShiftLeft,
     KeyCode::KeyE,
     KeyCode::ControlLeft,
+    KeyCode::KeyF,
+    KeyCode::KeyR,
+    KeyCode::KeyH,
+    KeyCode::KeyI,
 ];
 
 #[derive(Resource)]
@@ -26,10 +35,12 @@ pub struct Controls {
     pub pitch: f32,
     pub captured: bool,
     pub restart: bool,
+    pub restore: bool,
+    pub inventory: bool,
     pub binding: Option<usize>,
-    pub keys: [KeyCode; 7],
+    pub keys: [KeyCode; 11],
     pub input: Input,
-    pending: [KeyCode; 7],
+    pending: [KeyCode; 11],
 }
 
 impl Default for Controls {
@@ -39,6 +50,8 @@ impl Default for Controls {
             pitch: -0.13,
             captured: false,
             restart: false,
+            restore: false,
+            inventory: false,
             binding: None,
             keys: DEFAULT_KEYS,
             pending: DEFAULT_KEYS,
@@ -63,6 +76,9 @@ impl Controls {
     pub fn take_input(&mut self) -> Input {
         let input = self.input;
         self.input.interact = false;
+        self.input.shot = None;
+        self.input.reload = false;
+        self.input.heal = false;
         input
     }
 
@@ -73,7 +89,7 @@ impl Controls {
             self.binding = Some(0);
         } else if let Some(index) = self.binding
             && let Some(&key) = keys.get_just_pressed().next()
-            && key != KeyCode::F4
+            && !matches!(key, KeyCode::F4 | KeyCode::F9)
             && !self.pending[..index].contains(&key)
         {
             self.pending[index] = key;
@@ -93,6 +109,7 @@ pub fn sample(
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     window: Single<&Window>,
+    station: Res<Station>,
     #[cfg(not(target_arch = "wasm32"))] mut cursor: Single<&mut bevy::window::CursorOptions>,
 ) {
     let was_captured = controls.captured;
@@ -125,10 +142,25 @@ pub fn sample(
     controls.rebind(&keys);
     if !controls.captured || controls.binding.is_some() {
         controls.input = Input::default();
+        controls.inventory = false;
         return;
     }
     controls.restart |= keys.just_pressed(KeyCode::F4);
-    let [forward, back, left, right, run, interact, aim] = controls.keys;
+    controls.restore |= keys.just_pressed(KeyCode::F9);
+    let [
+        forward,
+        back,
+        left,
+        right,
+        run,
+        interact,
+        aim,
+        fire,
+        reload,
+        heal,
+        inventory,
+    ] = controls.keys;
+    controls.inventory = keys.pressed(inventory);
     let aiming = mouse.pressed(MouseButton::Right) || keys.pressed(aim);
     if was_captured {
         let delta = motion.delta * if aiming { 0.0016 } else { 0.003 };
@@ -137,7 +169,22 @@ pub fn sample(
     }
     let down = |k| f32::from(keys.pressed(k));
     let local = Vec3::new(down(right) - down(left), 0., down(back) - down(forward));
+    let shot = controls.input.shot.or_else(|| {
+        (keys.just_pressed(fire) || (was_captured && mouse.just_pressed(MouseButton::Left))).then(
+            || {
+                let (origin, rotation) =
+                    camera::view(&station.session, controls.yaw, controls.pitch, aiming);
+                Shot {
+                    origin,
+                    direction: rotation * Vec3::NEG_Z,
+                }
+            },
+        )
+    });
     controls.input = Input {
+        shot,
+        reload: controls.input.reload || keys.just_pressed(reload),
+        heal: controls.input.heal || keys.just_pressed(heal),
         direction: (Quat::from_rotation_y(controls.yaw) * local).xz(),
         running: keys.pressed(run),
         aiming,
@@ -150,7 +197,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rebinding_applies_only_after_seven_distinct_keys() {
+    fn rebinding_applies_only_after_all_distinct_keys() {
         let mut controls = Controls::default();
         let press = |c: &mut Controls, key| {
             let mut keys = ButtonInput::default();

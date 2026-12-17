@@ -1,19 +1,23 @@
-use crate::Station;
+use crate::{Controls, Station};
 use bevy::prelude::*;
 use simulation::{
     LOCAL, Stage,
-    level::{BLOCKS, Kind},
+    level::{BLOCKS, CACHES, Cache, Kind},
 };
 
 #[derive(Component)]
 pub struct Technician;
 
 #[derive(Component)]
-pub struct Limb(f32);
+pub struct Limb {
+    swing: f32,
+    weapon: bool,
+}
 
 #[derive(Component)]
 pub enum Signal {
     Gate,
+    Cache(Cache),
     Ready(Stage),
     Active(Stage),
 }
@@ -181,6 +185,9 @@ pub fn build(
         }
         for i in 0..7 {
             let z = -6. - i as f32 * 2.;
+            if sign < 0. && !(1..=4).contains(&i) {
+                continue;
+            }
             kit.slab(&iron, vec3(sign * 2.46, 4., z - 0.9), vec3(0.08, 8., 0.11));
             for y in [3.8, 6.2] {
                 kit.slab(&iron, vec3(sign * 2.49, y, z), vec3(0.04, 1.52, 1.42));
@@ -243,6 +250,54 @@ pub fn build(
         brightness: 405.,
         ..default()
     });
+    // The green line bends into the covered bypass, away from the patrol.
+    for z in [-6.5, -16.8] {
+        kit.slab(&mint, vec3(-2.34, 0.012, z), vec3(3.4, 0.018, 0.065));
+        kit.slab(&mint, vec3(-4., 2.965, z), vec3(1.7, 0.05, 0.12));
+        kit.light(vec3(-4., 2.65, z), Color::srgb_u8(138, 255, 216), 42000.);
+    }
+    kit.slab(&mint, vec3(-4., 0.012, -11.65), vec3(0.065, 0.018, 10.35));
+    for i in 0..6 {
+        let z = -6.65 - 2. * i as f32;
+        kit.slab(&iron, vec3(-5.43, 1.5, z), vec3(0.14, 3., 0.16));
+        kit.slab(&iron, vec3(-4.1, 2.9, z), vec3(2.8, 0.18, 0.16));
+    }
+    kit.slab(&light, vec3(-4., 2.93, -11.5), vec3(0.14, 0.1, 1.5));
+    kit.light(vec3(-4., 2.6, -11.5), Color::srgb_u8(175, 215, 255), 39000.);
+    for cache in CACHES {
+        let pos = cache.position();
+        let p = vec3(pos.x, 0.34, pos.y);
+        let root = kit
+            .commands
+            .spawn((
+                Signal::Cache(cache),
+                Transform::from_translation(p),
+                Visibility::default(),
+            ))
+            .id();
+        let case = kit.slab(&iron, Vec3::ZERO, vec3(0.67, 0.62, 0.58));
+        let lid = kit.slab(&yellow, Vec3::Y * 0.3, vec3(0.71, 0.09, 0.62));
+        kit.commands.entity(root).add_children(&[case, lid]);
+        for side in [-1., 1.] {
+            let offset = Vec3::Z * side * 0.3;
+            if cache == Cache::Workshop {
+                for i in -1..=1 {
+                    let mark = kit.slab(
+                        &amber,
+                        offset + Vec3::X * 0.14 * i as f32,
+                        vec3(0.07, 0.25, 0.03),
+                    );
+                    kit.commands.entity(mark).insert(ChildOf(root));
+                }
+            } else {
+                for size in [vec3(0.1, 0.32, 0.03), vec3(0.32, 0.1, 0.03)] {
+                    let mark = kit.slab(&mint, offset, size);
+                    kit.commands.entity(mark).insert(ChildOf(root));
+                }
+            }
+        }
+    }
+    prowler(&mut kit, &mut materials);
     technician(&mut kit, &mut materials);
 }
 
@@ -309,7 +364,10 @@ fn technician(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
             let joint = kit
                 .commands
                 .spawn((
-                    Limb(swing),
+                    Limb {
+                        swing,
+                        weapon: arm && sign > 0.,
+                    },
                     Transform::from_xyz(sign * x, y, 0.),
                     Visibility::default(),
                     ChildOf(root),
@@ -333,15 +391,30 @@ fn technician(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
                 vec3(width + 0.01, 0.048, width + 0.01),
             );
             kit.commands.entity(joint).add_children(&[limb, end, band]);
+            if arm && sign > 0. {
+                let barrel = kit.slab(&boots, vec3(0., -0.67, -0.13), vec3(0.11, 0.34, 0.12));
+                let rail = kit.slab(&stripe, vec3(0., -0.69, -0.195), vec3(0.045, 0.2, 0.02));
+                kit.commands.entity(joint).add_children(&[barrel, rail]);
+            }
         }
     }
 }
 
-pub fn animate(station: Res<Station>, time: Res<Time>, mut limbs: Query<(&mut Transform, &Limb)>) {
+pub fn animate(
+    controls: Res<Controls>,
+    station: Res<Station>,
+    time: Res<Time>,
+    mut limbs: Query<(&mut Transform, &Limb)>,
+) {
     let moving = station.previous != station.session.position(LOCAL);
     for (mut joint, limb) in &mut limbs {
-        let swing = if moving {
-            (station.distance * 4.6).sin() * limb.0 * 0.48
+        let p = station.session.player(LOCAL);
+        let swing = if limb.weapon && p.reloading > 0 {
+            0.64
+        } else if limb.weapon && (controls.input.aiming || p.recoil > 0) {
+            std::f32::consts::FRAC_PI_2 + controls.pitch + p.recoil as f32 * 0.012
+        } else if moving {
+            (station.distance * 4.6).sin() * limb.swing * 0.48
         } else {
             0.
         };
@@ -355,6 +428,7 @@ pub fn animate(station: Res<Station>, time: Res<Time>, mut limbs: Query<(&mut Tr
 pub fn power(station: Res<Station>, mut signals: Query<(&Signal, &mut Visibility)>) {
     for (signal, mut visibility) in &mut signals {
         let show = match signal {
+            Signal::Cache(cache) => !station.session.searched.contains(cache),
             Signal::Gate => station.session.stage == Stage::Offline,
             Signal::Ready(stage) => *stage == station.session.stage,
             Signal::Active(stage) => match stage {
@@ -367,5 +441,129 @@ pub fn power(station: Res<Station>, mut signals: Query<(&Signal, &mut Visibility
         } else {
             Visibility::Hidden
         };
+    }
+}
+
+#[derive(Component)]
+pub enum HunterPart {
+    Body,
+    Arm(f32),
+    Leg(f32),
+}
+
+fn prowler(kit: &mut Kit, materials: &mut Assets<StandardMaterial>) {
+    let hide = paint(materials, 0x472632);
+    let shell = paint(materials, 0x1b1926);
+    let bone = paint(materials, 0xd5af87);
+    let ember = glow(materials, 6., 0.12, 0.02);
+    let root = kit
+        .commands
+        .spawn((
+            HunterPart::Body,
+            Transform::default(),
+            Visibility::default(),
+        ))
+        .id();
+    let round = kit.round.clone();
+    for (mat, pos, size) in [
+        (&hide, vec3(0., 0.8, 0.), vec3(0.41, 0.68, 0.36)),
+        (&shell, vec3(0., 1.26, 0.), vec3(0.76, 0.83, 0.52)),
+        (&hide, vec3(0., 1.49, -0.23), vec3(0.44, 0.59, 0.38)),
+        (&bone, vec3(0., 1.54, -0.32), vec3(0.35, 0.46, 0.28)),
+        (&shell, vec3(0., 1.69, 0.06), vec3(0.37, 0.39, 0.31)),
+    ] {
+        let part = kit.part(&round, mat, pos, size);
+        kit.commands.entity(part).insert(ChildOf(root));
+    }
+    for sign in [-1., 1.] {
+        let eye = kit.slab(
+            &ember,
+            vec3(sign * 0.09, 1.56, -0.447),
+            vec3(0.12, 0.05, 0.04),
+        );
+        kit.commands.entity(eye).insert(ChildOf(root));
+        for i in 0..3 {
+            let rib = kit.slab(
+                &hide,
+                vec3(sign * 0.18, 1.26 - i as f32 * 0.106, -0.16),
+                vec3(0.27, 0.05, 0.12),
+            );
+            kit.commands.entity(rib).insert(ChildOf(root));
+        }
+        for arm in [true, false] {
+            let (kind, x, height, len) = if arm {
+                (HunterPart::Arm(sign), 0.385, 1.39, 0.99)
+            } else {
+                (HunterPart::Leg(sign), 0.15, 0.75, 0.66)
+            };
+            let joint = kit
+                .commands
+                .spawn((
+                    kind,
+                    Transform::from_xyz(sign * x, height, 0.),
+                    Visibility::default(),
+                    ChildOf(root),
+                ))
+                .id();
+            let limb = kit.part(
+                &round,
+                &hide,
+                vec3(0., -len * 0.42, 0.),
+                vec3(0.24, len, 0.26),
+            );
+            let tip = kit.slab(&shell, vec3(0., -len, -0.07), vec3(0.21, 0.19, 0.31));
+            kit.commands.entity(joint).add_children(&[limb, tip]);
+            if arm {
+                for finger in -1..=1 {
+                    let claw = kit.slab(
+                        &bone,
+                        vec3(finger as f32 * 0.075, -1.13, -0.18),
+                        vec3(0.046, 0.28, 0.055),
+                    );
+                    kit.commands.entity(claw).insert(ChildOf(joint));
+                }
+            }
+        }
+    }
+}
+
+pub fn prowl(
+    station: Res<Station>,
+    time: Res<Time<Fixed>>,
+    mut parts: Query<(&HunterPart, &mut Transform, &mut Visibility)>,
+) {
+    let enemy = &station.session.prowler;
+    let pos = station
+        .previous_prowler
+        .lerp(enemy.pos, time.overstep_fraction());
+    let stride = if enemy.pos == station.previous_prowler {
+        0.
+    } else {
+        (station.session.tick as f32 * 0.145).sin() * 0.45
+    };
+    for (part, mut transform, mut visibility) in &mut parts {
+        match part {
+            HunterPart::Body => {
+                transform.translation = vec3(pos.x, stride.abs() * 0.065, pos.y);
+                transform.rotation =
+                    Quat::from_rotation_y((-enemy.facing.x).atan2(-enemy.facing.y));
+                *visibility = if enemy.hp == 0 {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
+            }
+            HunterPart::Arm(sign) => {
+                let angle = if enemy.windup > 0 {
+                    2.5
+                } else if enemy.recovery > 48 {
+                    1.25
+                } else {
+                    0.18 - sign * stride
+                };
+                transform.rotation = Quat::from_rotation_x(angle);
+            }
+            HunterPart::Leg(sign) => transform.rotation = Quat::from_rotation_x(sign * stride),
+        }
     }
 }

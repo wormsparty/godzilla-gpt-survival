@@ -2,10 +2,12 @@ mod camera;
 mod controls;
 mod hud;
 mod scene;
+mod sound;
+mod storage;
 
 use bevy::prelude::*;
 use controls::Controls;
-use simulation::{Command, HZ, LOCAL, SPAWN, Session};
+use simulation::{Command, Event, HZ, Interaction, LOCAL, Session, Stage, level::Cache};
 
 fn main() {
     App::new()
@@ -20,7 +22,10 @@ fn main() {
             ..default()
         }))
         .insert_resource(Time::<Fixed>::from_hz(HZ.into()))
-        .init_resource::<Station>()
+        .insert_resource(Station::from_checkpoint(
+            storage::load().unwrap_or_default(),
+        ))
+        .add_plugins(sound::Effects)
         .init_resource::<Controls>()
         .add_systems(Startup, (scene::build, camera::spawn, hud::spawn))
         .add_systems(
@@ -30,7 +35,13 @@ fn main() {
         .add_systems(FixedUpdate, simulate)
         .add_systems(
             Update,
-            (camera::follow, scene::animate, scene::power, hud::update),
+            (
+                camera::follow,
+                scene::animate,
+                scene::power,
+                scene::prowl,
+                hud::update,
+            ),
         )
         .run();
 }
@@ -38,34 +49,118 @@ fn main() {
 #[derive(Resource)]
 struct Station {
     session: Session,
+    checkpoint: Session,
     previous: Vec2,
+    previous_prowler: Vec2,
     distance: f32,
+    notice: &'static str,
+    notice_ticks: u32,
+    stats_ticks: u32,
+    hurt_ticks: u32,
+    hit_ticks: u32,
+    sounds: Vec<Event>,
 }
 
 impl Default for Station {
     fn default() -> Self {
+        Self::from_checkpoint(Session::default())
+    }
+}
+
+impl Station {
+    fn from_checkpoint(session: Session) -> Self {
         Self {
-            session: Session::default(),
-            previous: SPAWN,
+            previous: session.position(LOCAL),
+            previous_prowler: session.prowler.pos,
+            checkpoint: session.clone(),
+            session,
             distance: 0.,
+            notice: "",
+            notice_ticks: 0,
+            stats_ticks: 4 * HZ,
+            hurt_ticks: 0,
+            hit_ticks: 0,
+            sounds: Vec::new(),
+        }
+    }
+
+    fn notify(&mut self, message: &'static str) {
+        self.notice = message;
+        self.notice_ticks = 2 * HZ;
+    }
+
+    fn react(&mut self, event: Event) {
+        self.sounds.push(event);
+        if !matches!(event, Event::Swipe | Event::Growl) {
+            self.stats_ticks = 3 * HZ;
+        }
+        match event {
+            Event::Used(_, Interaction::Panel(Stage::Offline)) => {
+                self.checkpoint = self.session.clone();
+                self.notify(if storage::store(&self.checkpoint) {
+                    "Point de contrôle enregistré"
+                } else {
+                    "Point de contrôle en mémoire uniquement"
+                });
+            }
+            Event::Used(_, Interaction::Search(Cache::Workshop)) => self.notify("+ 3 cartouches"),
+            Event::Used(_, Interaction::Search(Cache::Alley)) => self.notify("+ 1 kit de soins"),
+            Event::Healed(_) => self.notify("Soin appliqué"),
+            Event::Hurt(_) => {
+                self.hurt_ticks = HZ / 2;
+                self.notify("Blessure   /   -35 PV");
+            }
+            Event::Fired(_, true) => {
+                self.hit_ticks = HZ / 6;
+                if self.session.prowler.hp == 0 {
+                    self.notify("Rôdeur neutralisé");
+                }
+            }
+            Event::Empty(_) => self.notify("Chargeur vide"),
+            _ => {}
         }
     }
 }
 
 fn simulate(mut station: ResMut<Station>, mut controls: ResMut<Controls>) {
+    if !controls.captured || controls.binding.is_some() {
+        return;
+    }
     if controls.restart {
         *station = Station::default();
+        if !storage::store(&station.checkpoint) {
+            station.notify("Sauvegarde indisponible");
+        }
+        controls.reset_view();
+        return;
+    }
+    let input = controls.take_input();
+    let dead = station.session.player(LOCAL).hp == 0;
+    if controls.restore || (dead && input.interact) {
+        *station = Station::from_checkpoint(station.checkpoint.clone());
+        station.notify("Point de contrôle restauré");
         controls.reset_view();
         return;
     }
     station.previous = station.session.position(LOCAL);
+    station.previous_prowler = station.session.prowler.pos;
+    if dead || station.session.stage == Stage::Pumping {
+        return;
+    }
+    station.stats_ticks = station.stats_ticks.saturating_sub(1);
+    station.notice_ticks = station.notice_ticks.saturating_sub(1);
+    station.hurt_ticks = station.hurt_ticks.saturating_sub(1);
+    station.hit_ticks = station.hit_ticks.saturating_sub(1);
     let tick = station.session.tick;
-    station.session.advance(&[Command {
+    let events = station.session.advance(&[Command {
         player: LOCAL,
         tick,
-        input: controls.take_input(),
+        input,
     }]);
     station.distance += station.previous.distance(station.session.position(LOCAL));
+    for event in events {
+        station.react(event);
+    }
 }
 
 #[cfg(test)]
@@ -83,7 +178,9 @@ mod tests {
                 .init_resource::<Station>()
                 .init_resource::<Controls>()
                 .add_systems(FixedUpdate, simulate);
-            app.world_mut().resource_mut::<Controls>().input.direction = Vec2::NEG_Y;
+            let mut controls = app.world_mut().resource_mut::<Controls>();
+            controls.captured = true;
+            controls.input.direction = Vec2::NEG_Y;
             app.update();
             // Split exactly one second across the frames, retaining fractional nanoseconds.
             let at = |n: u64| n * 1_000_000_000 / fps;
@@ -94,15 +191,74 @@ mod tests {
             }
             let s = &app.world().resource::<Station>().session;
             assert_eq!(s.tick, u64::from(HZ));
-            assert!((s.position(LOCAL).y - (SPAWN.y - 2.8)).abs() < 1e-4);
+            assert!((s.position(LOCAL).y - (simulation::SPAWN.y - 2.8)).abs() < 1e-4);
         }
     }
 
     #[test]
-    fn interaction_only_reaches_one_fixed_step() {
+    fn one_shot_actions_only_reach_one_fixed_step() {
         let mut c = Controls::default();
         c.input.interact = true;
-        assert!(c.take_input().interact);
-        assert!(!c.take_input().interact);
+        c.input.reload = true;
+        c.input.heal = true;
+        c.input.shot = Some(simulation::Shot {
+            origin: Vec3::ZERO,
+            direction: Vec3::NEG_Z,
+        });
+        let first = c.take_input();
+        assert!(first.interact && first.reload && first.heal && first.shot.is_some());
+        let next = c.take_input();
+        assert!(!next.interact && !next.reload && !next.heal && next.shot.is_none());
+    }
+
+    #[test]
+    fn death_waits_for_interaction_then_restores_the_whole_checkpoint() {
+        let mut checkpoint = Session::default();
+        for (direction, ticks, interact) in [
+            (Vec2::NEG_Y, 59, false),
+            (Vec2::X, 46, false),
+            (Vec2::ZERO, 1, true),
+            (Vec2::NEG_X, 46, false),
+            (Vec2::NEG_Y, 18, false),
+            (Vec2::X, 31, false),
+            (Vec2::ZERO, 1, true),
+        ] {
+            for _ in 0..ticks {
+                checkpoint.advance(&[Command {
+                    player: LOCAL,
+                    tick: checkpoint.tick,
+                    input: simulation::Input {
+                        running: true,
+                        direction,
+                        interact,
+                        ..default()
+                    },
+                }]);
+            }
+        }
+        assert_eq!(checkpoint.stage, Stage::Powered);
+        assert_eq!(checkpoint.player(LOCAL).reserve, 5);
+        let mut app = App::new();
+        app.insert_resource(Station::from_checkpoint(checkpoint.clone()))
+            .init_resource::<Controls>()
+            .add_systems(FixedUpdate, simulate);
+        let world = app.world_mut();
+        world.resource_mut::<Controls>().captured = true;
+        for (direction, ticks) in [(Vec2::NEG_X, 31), (Vec2::NEG_Y, 100), (Vec2::ZERO, 6 * HZ)] {
+            let mut controls = world.resource_mut::<Controls>();
+            controls.input.running = true;
+            controls.input.direction = direction;
+            for _ in 0..ticks {
+                world.run_schedule(FixedUpdate);
+            }
+        }
+        assert_eq!(world.resource::<Station>().session.player(LOCAL).hp, 0);
+        world.resource_mut::<Controls>().input.interact = true;
+        world.run_schedule(FixedUpdate);
+        let station = world.resource::<Station>();
+        assert_eq!(station.session, checkpoint);
+        assert_eq!(station.previous, checkpoint.position(LOCAL));
+        assert_eq!(station.previous_prowler, checkpoint.prowler.pos);
+        assert!(station.sounds.is_empty());
     }
 }

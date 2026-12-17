@@ -1,24 +1,37 @@
 //! Fixed-step rules for the pumping station. Positions lie in the XZ plane.
 pub mod level;
+mod prowler;
 
 use glam::{Vec2, Vec3};
-use level::{Kind, solids};
-use std::collections::BTreeMap;
+use level::{CACHES, Cache, Kind, chest, clear, solids};
+pub use prowler::{Behaviour, Prowler};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const HZ: u32 = 64;
 pub const RADIUS: f32 = 0.34;
 pub const LOCAL: PlayerId = PlayerId(0);
 pub const SPAWN: Vec2 = Vec2::new(0., 2.5);
+pub const MAGAZINE: u8 = 4;
+pub const MAX_HP: u8 = 100;
+pub const RELOAD_TICKS: u32 = HZ;
+pub const SHOT_TICKS: u32 = HZ / 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PlayerId(pub u32);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stage {
     #[default]
     Offline,
     Powered,
     Pumping,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Shot {
+    pub origin: Vec3,
+    pub direction: Vec3,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -27,6 +40,9 @@ pub struct Input {
     pub running: bool,
     pub aiming: bool,
     pub interact: bool,
+    pub shot: Option<Shot>,
+    pub reload: bool,
+    pub heal: bool,
 }
 
 pub struct Command {
@@ -35,81 +51,217 @@ pub struct Command {
     pub input: Input,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct Activation {
-    pub player: PlayerId,
-    pub panel: Stage,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interaction {
+    Panel(Stage),
+    Search(Cache),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    Used(PlayerId, Interaction),
+    Fired(PlayerId, bool),
+    Empty(PlayerId),
+    Reloaded(PlayerId),
+    Healed(PlayerId),
+    Hurt(PlayerId),
+    Growl,
+    Swipe,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Player {
+    pub pos: Vec2,
+    pub hp: u8,
+    pub loaded: u8,
+    pub reserve: u8,
+    pub kits: u8,
+    pub reloading: u32,
+    pub recoil: u32,
+}
+
+impl Default for Player {
+    fn default() -> Self {
+        Self {
+            pos: SPAWN,
+            hp: MAX_HP,
+            loaded: MAGAZINE,
+            reserve: 2,
+            kits: 1,
+            reloading: 0,
+            recoil: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Session {
-    positions: BTreeMap<PlayerId, Vec2>,
+    players: BTreeMap<PlayerId, Player>,
     pub tick: u64,
     pub stage: Stage,
+    pub prowler: Prowler,
+    pub searched: BTreeSet<Cache>,
 }
 
 impl Default for Session {
     fn default() -> Self {
         Self {
-            positions: BTreeMap::from([(LOCAL, SPAWN)]),
+            players: BTreeMap::from([(LOCAL, Player::default())]),
             tick: 0,
             stage: Stage::Offline,
+            prowler: Prowler::default(),
+            searched: BTreeSet::new(),
         }
     }
 }
 
 impl Session {
-    pub fn position(&self, player: PlayerId) -> Vec2 {
-        self.positions[&player]
+    pub fn player(&self, player: PlayerId) -> &Player {
+        &self.players[&player]
     }
 
-    pub fn in_reach(&self, player: PlayerId) -> bool {
-        let Some(&pos) = self.positions.get(&player) else {
-            return false;
-        };
-        solids(self.stage).any(|b| {
+    pub fn position(&self, player: PlayerId) -> Vec2 {
+        self.player(player).pos
+    }
+
+    pub fn interaction(&self, player: PlayerId) -> Option<Interaction> {
+        let pos = self.players.get(&player)?.pos;
+        if solids(self.stage).any(|b| {
             let front = b.center + Vec3::Z * b.size.z * 0.5;
             b.kind == Kind::Panel(self.stage)
                 && pos.y >= front.z
                 && pos.distance(Vec2::new(front.x, front.z)) <= 1.65
-        })
+        }) {
+            return Some(Interaction::Panel(self.stage));
+        }
+        CACHES
+            .into_iter()
+            .find(|cache| {
+                !self.searched.contains(cache)
+                    && pos.distance(cache.position()) <= 1.4
+                    && clear(self.stage, chest(pos), chest(cache.position()), 0.)
+            })
+            .map(Interaction::Search)
+    }
+
+    pub fn save(&self) -> Result<String, ron::Error> {
+        ron::to_string(&(1u32, self))
+    }
+
+    pub fn load(data: &str) -> Option<Self> {
+        let (version, s): (u32, Self) = ron::from_str(data).ok()?;
+        (version == 1
+            && s.players.contains_key(&LOCAL)
+            && s.players.values().all(|p| {
+                p.pos.is_finite()
+                    && p.hp > 0
+                    && p.hp <= MAX_HP
+                    && p.loaded <= MAGAZINE
+                    && p.kits <= 2
+                    && p.reserve <= 5
+                    && p.reloading <= RELOAD_TICKS
+                    && p.recoil <= SHOT_TICKS
+            })
+            && s.prowler.valid())
+        .then_some(s)
     }
 
     /// Accept at most one command per player. Player ID breaks ties after all moves.
-    pub fn advance(&mut self, commands: &[Command]) -> Option<Activation> {
-        let command = |id| {
+    pub fn advance(&mut self, commands: &[Command]) -> Vec<Event> {
+        let mut events = Vec::new();
+        if self.players.values().all(|p| p.hp == 0) {
+            return events;
+        }
+        let input = |id| {
             commands
                 .iter()
                 .find(|c| c.tick == self.tick && c.player == id)
+                .map_or(Input::default(), |c| c.input)
         };
-        for (&id, pos) in &mut self.positions {
-            let Some(cmd) = command(id) else {
+        let mut noise = None;
+        let mut actions = Vec::new();
+        for (&id, player) in &mut self.players {
+            if player.hp == 0 {
                 continue;
-            };
-            let input = cmd.input;
-            let speed = if input.aiming {
+            }
+            let cmd = input(id);
+            let running = cmd.running && !cmd.aiming;
+            let speed = if cmd.aiming {
                 1.35
-            } else if input.running {
+            } else if running {
                 5.
             } else {
                 2.8
             };
-            let delta = input.direction.clamp_length_max(1.) * (speed / HZ as f32);
-            slide(pos, delta, self.stage);
+            let delta = cmd.direction.clamp_length_max(1.) * (speed / HZ as f32);
+            let before = player.pos;
+            slide(&mut player.pos, delta, self.stage);
+            if running && player.pos != before && player.pos.distance(self.prowler.pos) < 6.5 {
+                noise = Some(player.pos);
+            }
+            if cmd.interact {
+                actions.push(id);
+            }
         }
-        let winner = self
-            .positions
-            .keys()
-            .copied()
-            .find(|&id| command(id).is_some_and(|c| c.input.interact) && self.in_reach(id));
+        for id in actions {
+            let Some(action) = self.interaction(id) else {
+                continue;
+            };
+            match action {
+                Interaction::Panel(Stage::Offline) => self.stage = Stage::Powered,
+                Interaction::Panel(Stage::Powered) => self.stage = Stage::Pumping,
+                Interaction::Panel(Stage::Pumping) => continue,
+                Interaction::Search(cache) => {
+                    self.searched.insert(cache);
+                    let player = self.players.get_mut(&id).unwrap();
+                    match cache {
+                        Cache::Workshop => player.reserve += 3,
+                        Cache::Alley => player.kits += 1,
+                    }
+                }
+            }
+            events.push(Event::Used(id, action));
+        }
+        for (&id, player) in &mut self.players {
+            if player.hp == 0 {
+                continue;
+            }
+            let cmd = input(id);
+            player.recoil = player.recoil.saturating_sub(1);
+            if cmd.heal && player.kits > 0 && player.hp < MAX_HP {
+                player.hp = MAX_HP.min(player.hp + 50);
+                player.kits -= 1;
+                events.push(Event::Healed(id));
+            }
+            if player.reloading > 0 {
+                player.reloading -= 1;
+                if player.reloading == 0 {
+                    let amount = (MAGAZINE - player.loaded).min(player.reserve);
+                    player.loaded += amount;
+                    player.reserve -= amount;
+                    events.push(Event::Reloaded(id));
+                }
+            } else if cmd.reload && player.loaded < MAGAZINE && player.reserve > 0 {
+                player.reloading = RELOAD_TICKS;
+            } else if let Some(shot) = cmd.shot
+                && player.recoil == 0
+            {
+                if player.loaded == 0 {
+                    events.push(Event::Empty(id));
+                } else {
+                    player.loaded -= 1;
+                    player.recoil = SHOT_TICKS;
+                    let hit = self.prowler.shoot(shot, player.pos, self.stage);
+                    events.push(Event::Fired(id, hit));
+                    noise = Some(player.pos);
+                }
+            }
+        }
+        if self.stage == Stage::Powered {
+            self.prowler.step(&mut self.players, noise, &mut events);
+        }
         self.tick += 1;
-        let player = winner?;
-        let panel = self.stage;
-        self.stage = match panel {
-            Stage::Offline => Stage::Powered,
-            Stage::Powered => Stage::Pumping,
-            Stage::Pumping => return None,
-        };
-        Some(Activation { player, panel })
+        events
     }
 }
 
@@ -174,20 +326,20 @@ mod tests {
     #[test]
     fn entire_route_and_return() {
         let mut s = Session::default();
-        assert_eq!(s.advance(&[use_panel(LOCAL, 0)]), None);
+        assert!(s.advance(&[use_panel(LOCAL, 0)]).is_empty());
         walk(&mut s, Vec2::NEG_Y, 120);
         assert!((s.position(LOCAL).y + 4.56).abs() < 0.001);
         walk(&mut s, Vec2::Y, 12);
         walk(&mut s, Vec2::X, 31);
-        s.advance(&[use_panel(LOCAL, s.tick)]).unwrap();
+        assert!(!s.advance(&[use_panel(LOCAL, s.tick)]).is_empty());
         assert_eq!(s.stage, Stage::Powered);
-        assert_eq!(s.advance(&[use_panel(LOCAL, s.tick)]), None);
+        assert!(s.advance(&[use_panel(LOCAL, s.tick)]).is_empty());
         walk(&mut s, Vec2::NEG_X, 31);
         walk(&mut s, Vec2::NEG_Y, 200);
         assert!(s.position(LOCAL).y < -18.);
-        s.advance(&[use_panel(LOCAL, s.tick)]).unwrap();
+        assert!(!s.advance(&[use_panel(LOCAL, s.tick)]).is_empty());
         assert_eq!(s.stage, Stage::Pumping);
-        assert_eq!(s.advance(&[use_panel(LOCAL, s.tick)]), None);
+        assert!(s.advance(&[use_panel(LOCAL, s.tick)]).is_empty());
         walk(&mut s, Vec2::Y, 290);
         assert!(s.position(LOCAL).y > 4.);
     }
@@ -197,18 +349,21 @@ mod tests {
         let mut s = Session::default();
         let other = PlayerId(1);
         for id in [LOCAL, other] {
-            s.positions.insert(id, Vec2::new(2.4, -3.5));
+            s.players.entry(id).or_default().pos = Vec2::new(2.4, -3.5);
         }
-        assert_eq!(s.advance(&[use_panel(other, 1), use_panel(LOCAL, 9)]), None);
+        assert!(
+            s.advance(&[use_panel(other, 1), use_panel(LOCAL, 9)])
+                .is_empty()
+        );
         assert_eq!(
             s.advance(&[use_panel(other, 1), use_panel(LOCAL, 1)]),
-            Some(Activation {
-                player: LOCAL,
-                panel: Stage::Offline
-            })
+            vec![
+                Event::Used(LOCAL, Interaction::Panel(Stage::Offline)),
+                Event::Growl
+            ]
         );
-        s.positions.insert(other, Vec2::new(0., -18.));
-        assert_eq!(s.advance(&[use_panel(other, 1)]), None);
+        s.players.get_mut(&other).unwrap().pos = Vec2::new(0., -18.);
+        assert!(s.advance(&[use_panel(other, 1)]).is_empty());
         assert_eq!(s.stage, Stage::Powered);
     }
 
@@ -221,3 +376,6 @@ mod tests {
         assert!(pos.y < -1.);
     }
 }
+
+#[cfg(test)]
+mod survival_tests;
