@@ -1,4 +1,4 @@
-use crate::{Station, camera};
+use crate::{Station, camera, touch::Touch};
 use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*};
 use simulation::{Input, Shot, Stage};
 
@@ -97,6 +97,7 @@ pub struct Controls {
     pub yaw: f32,
     pub pitch: f32,
     pub captured: bool,
+    pub touch: bool,
     pub settings: Settings,
     pub page: Page,
     pub temporary: bool,
@@ -115,6 +116,7 @@ impl Default for Controls {
             yaw: 0.,
             pitch: -0.13,
             captured: false,
+            touch: false,
             settings: Settings::default(),
             page: Page::Home,
             temporary: false,
@@ -151,6 +153,7 @@ impl Controls {
             started: self.started,
             temporary: self.temporary,
             captured: self.captured,
+            touch: self.touch,
             ..default()
         };
     }
@@ -181,6 +184,27 @@ impl Controls {
             } else {
                 self.binding = Some(index + 1);
             }
+        }
+    }
+
+    fn touch_menu(&mut self, touch: &Touch) {
+        if !self.touch {
+            self.binding = None;
+            self.page = Page::Home;
+            self.captured = false;
+            self.touch = true;
+        }
+        if touch.pause {
+            self.captured = false;
+            return;
+        }
+        if let Some(key) = touch.menu {
+            let mut keys = ButtonInput::default();
+            keys.press(key);
+            self.menu(&keys);
+        }
+        if self.page == Page::Home && (touch.start || self.restart || self.restore) {
+            self.captured = true;
         }
     }
 
@@ -232,7 +256,13 @@ pub fn sample(
 ) {
     let was_playing = controls.playing();
     let settings = controls.settings;
-    if window.focused {
+    #[cfg(target_arch = "wasm32")]
+    let touch = crate::touch::read();
+    #[cfg(not(target_arch = "wasm32"))]
+    let touch = Touch::default();
+    if touch.active {
+        controls.touch_menu(&touch);
+    } else if window.focused {
         controls.menu(&keys);
     }
     if settings != controls.settings {
@@ -261,7 +291,8 @@ pub fn sample(
     }
     // The browser releases pointer lock on Escape without forwarding the key.
     #[cfg(target_arch = "wasm32")]
-    {
+    if !touch.active {
+        controls.touch = false;
         controls.captured = window.focused
             && web_sys::window()
                 .and_then(|w| w.document())
@@ -276,54 +307,154 @@ pub fn sample(
         }
         return;
     }
-    let [
-        forward,
-        back,
-        left,
-        right,
-        run,
-        interact,
-        aim,
-        fire,
-        reload,
-        heal,
-        inventory,
-    ] = controls.settings.keys;
-    controls.inventory = keys.pressed(inventory);
-    let aiming = mouse.pressed(MouseButton::Right) || keys.pressed(aim);
-    {
-        let delta = motion.delta
-            * (controls.settings.sensitivity as f32 / 10.)
-            * if aiming { 0.0016 } else { 0.003 };
-        controls.yaw -= delta.x;
-        controls.pitch = (controls.pitch - delta.y).clamp(-1.1, 0.95);
+    controls.sample_gameplay(&station.session, &keys, &mouse, motion.delta, &touch);
+}
+
+impl Controls {
+    fn sample_gameplay(
+        &mut self,
+        session: &simulation::Session,
+        keys: &ButtonInput<KeyCode>,
+        mouse: &ButtonInput<MouseButton>,
+        motion: Vec2,
+        touch: &Touch,
+    ) {
+        let [
+            forward,
+            back,
+            left,
+            right,
+            run,
+            interact,
+            aim,
+            fire,
+            reload,
+            heal,
+            inventory,
+        ] = self.settings.keys;
+        self.inventory = touch.inventory || keys.pressed(inventory);
+        let aiming =
+            touch.aim || (!touch.active && mouse.pressed(MouseButton::Right)) || keys.pressed(aim);
+        {
+            let motion = if touch.active { touch.look } else { motion };
+            let delta = motion
+                * (self.settings.sensitivity as f32 / 10.)
+                * if aiming { 0.0016 } else { 0.003 };
+            self.yaw -= delta.x;
+            self.pitch = (self.pitch - delta.y).clamp(-1.1, 0.95);
+        }
+        let down = |k| f32::from(keys.pressed(k));
+        let local = Vec3::new(
+            touch.movement.x + down(right) - down(left),
+            0.,
+            touch.movement.y + down(back) - down(forward),
+        );
+        let shot = self.input.shot.or_else(|| {
+            (touch.fire
+                || keys.just_pressed(fire)
+                || (!touch.active && mouse.just_pressed(MouseButton::Left)))
+            .then(|| {
+                let (origin, rotation) = camera::view(session, self.yaw, self.pitch, aiming);
+                Shot {
+                    origin,
+                    direction: rotation * Vec3::NEG_Z,
+                }
+            })
+        });
+        self.input = Input {
+            shot,
+            reload: self.input.reload || touch.reload || keys.just_pressed(reload),
+            heal: self.input.heal || touch.heal || keys.just_pressed(heal),
+            direction: (Quat::from_rotation_y(self.yaw) * local).xz(),
+            running: touch.run || keys.pressed(run),
+            aiming,
+            interact: self.input.interact || touch.interact || keys.just_pressed(interact),
+        };
     }
-    let down = |k| f32::from(keys.pressed(k));
-    let local = Vec3::new(down(right) - down(left), 0., down(back) - down(forward));
-    let shot = controls.input.shot.or_else(|| {
-        (keys.just_pressed(fire) || mouse.just_pressed(MouseButton::Left)).then(|| {
-            let (origin, rotation) =
-                camera::view(&station.session, controls.yaw, controls.pitch, aiming);
-            Shot {
-                origin,
-                direction: rotation * Vec3::NEG_Z,
-            }
-        })
-    });
-    controls.input = Input {
-        shot,
-        reload: controls.input.reload || keys.just_pressed(reload),
-        heal: controls.input.heal || keys.just_pressed(heal),
-        direction: (Quat::from_rotation_y(controls.yaw) * local).xz(),
-        running: keys.pressed(run),
-        aiming,
-        interact: controls.input.interact || keys.just_pressed(interact),
-    };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touch_can_play_pause_and_restore_without_pointer_lock() {
+        let mut c = Controls::default();
+        let mut touch = Touch {
+            active: true,
+            ..default()
+        };
+        c.touch_menu(&touch);
+        assert!(!c.playing());
+        touch.start = true;
+        c.touch_menu(&touch);
+        assert!(c.playing());
+        touch.start = false;
+        touch.pause = true;
+        c.touch_menu(&touch);
+        assert!(!c.playing());
+        touch.pause = false;
+        touch.menu = Some(KeyCode::F1);
+        c.touch_menu(&touch);
+        assert!(!c.playing());
+        touch.menu = Some(KeyCode::ArrowRight);
+        c.touch_menu(&touch);
+        assert_eq!(c.settings.sensitivity, 11);
+        touch.menu = Some(KeyCode::Escape);
+        c.touch_menu(&touch);
+        touch.menu = Some(KeyCode::F9);
+        c.touch_menu(&touch);
+        assert!(c.playing() && c.restore);
+        c.reset_view(Stage::Powered);
+        assert!(c.touch && c.playing() && !c.restore);
+    }
+
+    #[test]
+    fn touch_aim_move_and_shoot_share_the_camera_and_consume_taps_once() {
+        let mut c = Controls::default();
+        let session = simulation::Session::default();
+        let mut mouse = ButtonInput::default();
+        mouse.press(MouseButton::Left);
+        let touch = Touch {
+            active: true,
+            movement: Vec2::NEG_Y,
+            look: vec2(100., -100.),
+            aim: true,
+            inventory: true,
+            ..default()
+        };
+        let sample = |c: &mut Controls, touch: &Touch| {
+            c.sample_gameplay(&session, &default(), &mouse, Vec2::splat(200.), touch);
+        };
+        sample(&mut c, &touch);
+        assert!(c.inventory && c.input.aiming && c.input.shot.is_none());
+        assert!((c.yaw + 0.16).abs() < 1e-5 && (c.pitch - 0.03).abs() < 1e-5);
+        let forward = (Quat::from_rotation_y(c.yaw) * Vec3::NEG_Z).xz();
+        assert_eq!(c.input.direction, forward);
+        let action = Touch {
+            fire: true,
+            interact: true,
+            reload: true,
+            heal: true,
+            look: Vec2::ZERO,
+            ..touch
+        };
+        sample(&mut c, &action);
+        let released = Touch {
+            active: true,
+            ..default()
+        };
+        sample(&mut c, &released);
+        let input = c.take_input();
+        assert!(input.interact && input.heal && input.reload);
+        assert_eq!(
+            input.shot.unwrap().origin,
+            camera::view(&session, c.yaw, c.pitch, true).0
+        );
+        assert!(!input.aiming && input.direction == Vec2::ZERO);
+        let next = c.take_input();
+        assert!(next.shot.is_none() && !next.interact && !next.heal && !next.reload);
+    }
 
     #[test]
     fn restart_requires_a_second_press_and_can_be_cancelled() {

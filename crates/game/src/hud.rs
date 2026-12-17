@@ -96,6 +96,7 @@ pub fn spawn(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
     ));
     commands.spawn((
         Playing,
+        HelpPanel,
         Node {
             position_type: PositionType::Absolute,
             bottom: percent(6),
@@ -140,6 +141,9 @@ pub fn spawn(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
 
 #[derive(Component)]
 pub struct Playing;
+
+#[derive(Component)]
+pub struct HelpPanel;
 
 #[derive(Component)]
 pub struct Menu;
@@ -218,21 +222,31 @@ pub fn menu(
     mut scale: ResMut<UiScale>,
     mut roots: Query<(&mut Visibility, Has<Menu>), Overlay>,
     mut lines: Query<(&Section, &mut Text)>,
+    mut help: Single<&mut Node, With<HelpPanel>>,
 ) {
-    let factor = (window.width() / 1152.)
-        .min(window.height() / 648.)
-        .clamp(0.55, 2.5);
+    let portrait = controls.touch && window.height() > window.width();
+    let factor = if controls.touch {
+        // The canvas can have fewer logical pixels on high-density phones.
+        (window.width() / if portrait { 720. } else { 900. }).min(window.height() / 480.)
+    } else {
+        (window.width() / 1152.)
+            .min(window.height() / 648.)
+            .clamp(0.55, 2.5)
+    };
+    help.bottom = percent(if portrait { 70 } else { 6 });
     if scale.0 != factor {
         scale.0 = factor;
     }
+    // Touch home and confirmation panels are HTML buttons above the canvas.
+    let html_menu = controls.touch && !matches!(controls.page, Page::Options(_));
     for (mut vis, menu) in &mut roots {
-        vis.set_if_neq(if menu == controls.playing() {
+        vis.set_if_neq(if menu == controls.playing() || (menu && html_menu) {
             Visibility::Hidden
         } else {
             Visibility::Inherited
         });
     }
-    if controls.playing() {
+    if controls.playing() || html_menu {
         return;
     }
     let (heading, body, mut footer) = if let Some(i) = controls.binding {
@@ -299,7 +313,11 @@ pub fn menu(
                 (
                     "OPTIONS",
                     rows,
-                    "Flèches   Choisir et régler    F1   Retour".to_string(),
+                    if controls.touch {
+                        "↑ ↓   Choisir     − +   Régler".to_string()
+                    } else {
+                        "Flèches   Choisir et régler    F1   Retour".to_string()
+                    },
                 )
             }
         }
@@ -382,11 +400,14 @@ pub fn update(
         Stage::Won => "La Nef est tombée",
     };
     let key = |i: usize| match controls.settings.keys[i] {
+        _ if controls.touch => "Agir".to_string(),
         KeyCode::ShiftLeft => "Maj".to_string(),
         k => format!("{k:?}").trim_start_matches("Key").to_string(),
     };
     let help = if p.hp == 0 {
         format!("[ {} ]  Reprendre au point de contrôle", key(5))
+    } else if controls.touch && stage == Stage::Won {
+        "Fin du prototype   /   Pause pour rejouer".into()
     } else if stage == Stage::Won {
         "Fin du prototype    /    F9  Rejouer le final    /    F4  Recommencer".into()
     } else if let Some(action) = session.interaction(LOCAL) {
@@ -404,6 +425,8 @@ pub fn update(
             },
         };
         format!("[ {} ]  {prompt}", key(5))
+    } else if controls.touch {
+        String::new()
     } else if controls.inventory {
         format!(
             "{}  Recharger    /    {}  Soin (+50 PV)    /    F9  Reprendre    /    F4  Recommencer",
@@ -496,10 +519,17 @@ pub fn update(
         || p.hp <= 30
         || stage == Stage::Final
     {
-        format!(
-            "{} PV    /    {} kit(s)\nRive-4    {} + {} en réserve",
-            p.hp, p.kits, p.loaded, p.reserve
-        )
+        if controls.touch {
+            format!(
+                "{} PV · {} kit(s)\nRive-4   {} + {}",
+                p.hp, p.kits, p.loaded, p.reserve
+            )
+        } else {
+            format!(
+                "{} PV    /    {} kit(s)\nRive-4    {} + {} en réserve",
+                p.hp, p.kits, p.loaded, p.reserve
+            )
+        }
     } else {
         String::new()
     };
@@ -522,6 +552,13 @@ pub fn update(
                 feedback
             }
         };
+        if matches!(label, Label::Help | Label::Feedback) {
+            node.max_width = if controls.touch {
+                percent(48)
+            } else {
+                Val::Auto
+            };
+        }
         node.display = if line.is_empty() {
             Display::None
         } else {

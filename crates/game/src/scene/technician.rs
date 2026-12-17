@@ -71,7 +71,7 @@ pub(super) fn build(kit: &mut Kit, materials: &mut Assets<Surface>, meshes: &mut
     let hair = portrait(materials, 0x281b25);
     let copper = portrait(materials, 0x502a2a);
     let skin = portrait(materials, 0xd38e6d);
-    let lamp = super::glow(materials,0.24,1.9,1.33);
+    let lamp = super::glow(materials, 0.24, 1.9, 1.33);
     let root = kit
         .commands
         .spawn((Technician, Transform::default(), Visibility::default()))
@@ -96,8 +96,10 @@ pub(super) fn build(kit: &mut Kit, materials: &mut Assets<Surface>, meshes: &mut
         [0.81, 0.081, 0.09, 0.],
     ]));
     let fringe = meshes.add(profile(&[
-        [-0.212,0.002,0.003,-0.01],[-0.132,0.015,0.017,-0.012],
-        [-0.065,0.021,0.021,0.],[0.,0.024,0.028,0.032]
+        [-0.212, 0.002, 0.003, -0.01],
+        [-0.132, 0.015, 0.017, -0.012],
+        [-0.065, 0.021, 0.021, 0.],
+        [0., 0.024, 0.028, 0.032],
     ]));
     let lock = meshes.add(profile(&[
         [-0.52, 0.003, 0.003, 0.074],
@@ -109,12 +111,42 @@ pub(super) fn build(kit: &mut Kit, materials: &mut Assets<Surface>, meshes: &mut
     for (mesh, mat, pos, scale) in [
         (&jacket, &coat, Vec3::ZERO, Vec3::ONE),
         (&face, &skin, Vec3::ZERO, Vec3::ONE),
-        (&cube,&lining,vec3(0.,0.244,-0.142),vec3(0.025,0.372,0.08)),
-        (&cube,&rubber,vec3(0.,0.399,-0.17),vec3(0.039,0.053,0.031)),
-        (&cube,&rubber,vec3(0.12,0.338,-0.16),vec3(0.092,0.127,0.049)),
-        (&cube,&lamp,vec3(0.12,0.379,-0.186),vec3(0.062,0.013,0.006)),
-        (&cube,&denim,vec3(0.12,0.304,-0.186),vec3(0.06,0.031,0.006)),
-        (&round,&skin,vec3(0.,0.645,-0.159),vec3(0.022,0.079,0.031)),
+        (
+            &cube,
+            &lining,
+            vec3(0., 0.244, -0.142),
+            vec3(0.025, 0.372, 0.08),
+        ),
+        (
+            &cube,
+            &rubber,
+            vec3(0., 0.399, -0.17),
+            vec3(0.039, 0.053, 0.031),
+        ),
+        (
+            &cube,
+            &rubber,
+            vec3(0.12, 0.338, -0.16),
+            vec3(0.092, 0.127, 0.049),
+        ),
+        (
+            &cube,
+            &lamp,
+            vec3(0.12, 0.379, -0.186),
+            vec3(0.062, 0.013, 0.006),
+        ),
+        (
+            &cube,
+            &denim,
+            vec3(0.12, 0.304, -0.186),
+            vec3(0.06, 0.031, 0.006),
+        ),
+        (
+            &round,
+            &skin,
+            vec3(0., 0.645, -0.159),
+            vec3(0.022, 0.079, 0.031),
+        ),
         (&pipe, &skin, vec3(0., 0.52, 0.), vec3(0.147, 0.18, 0.15)),
         (&pipe, &rubber, vec3(0., 0.02, 0.), vec3(0.425, 0.076, 0.33)),
         (
@@ -182,22 +214,56 @@ pub(super) fn build(kit: &mut Kit, materials: &mut Assets<Surface>, meshes: &mut
         let hip = joint(kit, root, vec3(side * 0.105, 0.91, 0.), Joint::Thigh(side));
         let knee = joint(kit, hip, Vec3::NEG_Y * 0.413, Joint::Shin(side));
         // Tangent to the cheek so the lids and brows follow the head in profile.
-        for (mat,y,depth,size,tilt) in [
-            (&tape,0.667,-0.156,vec3(0.047,0.014,0.012),0.),
-            (&rubber,0.668,-0.161,vec3(0.016,0.019,0.006),0.),
-            (&hair,0.674,-0.157,vec3(0.054,0.006,0.012),0.07),
-            (&hair,0.692,-0.154,vec3(0.059,0.009,0.013),0.16),
+        for (mat, y, depth, size, tilt) in [
+            (&tape, 0.667, -0.156, vec3(0.047, 0.014, 0.012), 0.),
+            (&rubber, 0.668, -0.161, vec3(0.016, 0.019, 0.006), 0.),
+            (&hair, 0.674, -0.157, vec3(0.054, 0.006, 0.012), 0.07),
+            (&hair, 0.692, -0.154, vec3(0.059, 0.009, 0.013), 0.16),
         ] {
-            let at = vec3(side*0.043,y,depth);
-            let id = kit.part(&round,mat,at,size);
-            kit.commands.entity(id).insert((ChildOf(torso),Transform::from_translation(at)
-                .with_scale(size).with_rotation(Quat::from_rotation_y(-side*0.41)*Quat::from_rotation_z(side*tilt))));
+            let at = vec3(side * 0.043, y, depth);
+            let id = kit.part(&round, mat, at, size);
+            kit.commands.entity(id).insert((
+                ChildOf(torso),
+                Transform::from_translation(at)
+                    .with_scale(size)
+                    .with_rotation(
+                        Quat::from_rotation_y(-side * 0.41) * Quat::from_rotation_z(side * tilt),
+                    ),
+            ));
         }
         for (parent, mesh, mat, pos, scale, roll) in [
-            (torso,&fringe,&copper,vec3(side*0.104,0.769,-0.111),Vec3::ONE,side*0.045),
-            (torso,&round,&hair,vec3(side*0.07,0.774,-0.112),vec3(0.079,0.2,0.096),side*0.91),
-            (torso,&cube,&rubber,vec3(side*0.139,0.315,-0.108),vec3(0.042,0.286,0.084),-side*0.19),
-            (torso,&cube,&tape,vec3(side*0.14,0.266,-0.151),vec3(0.059,0.039,0.027),-side*0.19),
+            (
+                torso,
+                &fringe,
+                &copper,
+                vec3(side * 0.104, 0.769, -0.111),
+                Vec3::ONE,
+                side * 0.045,
+            ),
+            (
+                torso,
+                &round,
+                &hair,
+                vec3(side * 0.07, 0.774, -0.112),
+                vec3(0.079, 0.2, 0.096),
+                side * 0.91,
+            ),
+            (
+                torso,
+                &cube,
+                &rubber,
+                vec3(side * 0.139, 0.315, -0.108),
+                vec3(0.042, 0.286, 0.084),
+                -side * 0.19,
+            ),
+            (
+                torso,
+                &cube,
+                &tape,
+                vec3(side * 0.14, 0.266, -0.151),
+                vec3(0.059, 0.039, 0.027),
+                -side * 0.19,
+            ),
             (
                 torso,
                 &round,

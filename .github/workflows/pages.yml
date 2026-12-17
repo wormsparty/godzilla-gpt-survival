@@ -46,12 +46,20 @@ jobs:
       - name: Assembler le site
         run: |
           mkdir dist
-          cp web/index.html dist/
+          cp web/index.html web/game.css web/touch.js dist/
           cp assets/fonts/LICENSE dist/LiberationMono-LICENSE.txt
-          wasm-bindgen --target web --no-typescript --out-dir dist --out-name game \
+          wasm-bindgen --target web --remove-name-section --no-typescript --out-dir dist --out-name game \
             target/wasm32-unknown-unknown/release/game.wasm
           test -s dist/game.js
           test -s dist/game_bg.wasm
+
+      - name: Vérifier le démarrage et les menus tactiles dans Chrome
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          python3 -m http.server 8317 --bind 127.0.0.1 --directory dist &
+          server=$!
+          trap 'kill "$server"' EXIT
+          CHROME_BIN="$(command -v google-chrome)" node web/mobile.test.mjs
 
       - uses: actions/upload-pages-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

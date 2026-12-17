@@ -37,6 +37,15 @@ Les modèles, les animations et les matériaux de `scene.rs`, `scene/canal.rs` e
 | Revenir au point de contrôle | F9 |
 | Recommencer et remplacer le point de contrôle | F4 |
 
+## Jouer sur téléphone ou tablette
+
+Ouvrez la page du jeu dans un navigateur avec WebGL 2. Le mode paysage laisse plus de place pour regarder autour de vous. Le compteur affiche les mégaoctets décompressés. Si le démarrage reste bloqué, le bouton **Réessayer** apparaît après 45 secondes sans progression.
+
+- Touchez **Commencer** ou **Reprendre**. Le disque à gauche permet de marcher. Poussez-le jusqu’à ce que son centre devienne jaune pour courir.
+- Glissez sur la scène pour tourner la caméra. **Viser** active ou désactive la visée. Chaque pression sur **Tirer** tire une cartouche. Utilisez **Recharger** pour remplir le chargeur.
+- **Agir** sert à fouiller, à utiliser un tableau ou à reprendre après une mort. **Sac** affiche ou masque les stocks. **Soin** utilise un kit si vous êtes blessée.
+- **Ⅱ** met le jeu en pause. Vous pouvez modifier les options, revenir au dernier point de contrôle ou commencer une nouvelle partie après confirmation. Le passage en arrière-plan met aussi le jeu en pause.
+
 ## Survie et reprise
 
 Le Rive-4 contient quatre cartouches. Vous en avez deux en réserve. Fouillez la caisse à droite dans la station pour en récupérer trois autres. Le rôdeur entend la course et les tirs. Il lève les bras avant de frapper. Reculez pour éviter le coup. Cinq tirs au but suffisent à le neutraliser. Un kit rend jusqu’à 50 PV et reste dans le sac si votre santé est pleine. Une trousse supplémentaire se trouve entre les caisses, sur la droite de la ruelle.
@@ -49,11 +58,11 @@ Le format 4 conserve les patrouilles, les stocks, les caches fouillées, les ble
 
 Dans les [paramètres Pages du dépôt](https://github.com/wormsparty/godzilla-gpt-survival/settings/pages), sélectionner **GitHub Actions** comme source de publication. [Guide GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
 
-Le [workflow Pages](.github/workflows/pages.yml) teste la simulation, vérifie sa portabilité et compile le jeu en WebAssembly. Il utilise la version de `wasm-bindgen` de `Cargo.lock` pour générer le module JavaScript. Les chemins relatifs permettent de servir le jeu dans le sous-répertoire du dépôt.
+Le [workflow Pages](.github/workflows/pages.yml) teste la simulation, vérifie sa portabilité et compile le jeu en WebAssembly. Il utilise la version de `wasm-bindgen` de `Cargo.lock` pour générer le module JavaScript et retirer la section des noms de fonctions du fichier WebAssembly. Avant publication, [le test tactile](web/mobile.test.mjs) vérifie dans Chrome le démarrage, les menus, la visée et la reprise sans capture de souris. Cette émulation ne mesure ni la mémoire disponible ni la fluidité sur téléphone. Les chemins relatifs permettent de servir le jeu dans le sous-répertoire du dépôt.
 
 - Une demande de fusion vers `main` vérifie la construction du site.
 - Un envoi sur `main` ou un lancement manuel depuis cette branche déploie le site après une construction réussie.
-- L’URL publiée apparaît dans le déploiement `github-pages`. Utiliser un navigateur de bureau avec WebGL 2 et autoriser la capture de la souris.
+- L’URL publiée apparaît dans le déploiement `github-pages`. WebGL 2 est requis. Sur ordinateur, autoriser la capture de la souris. Sur écran tactile, utiliser les commandes à l’écran.
 
 **La compilation WASM est réservée à la CI**, y compris les vérifications de cible. Les commandes locales figurent dans [AGENTS.md](AGENTS.md).
 

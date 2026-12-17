@@ -70,7 +70,8 @@ pub fn follow(
     let aiming = controls.input.aiming;
     // The initial room is known to be clear between the spawn and this portrait.
     // Return to the shoulder before any movement or shot is accepted.
-    let portrait = !controls.started && !controls.playing() && station.session.stage == Stage::Offline;
+    let portrait =
+        !controls.started && !controls.playing() && station.session.stage == Stage::Offline;
     let offset = camera_offset(pivot, rotation, aiming, station.session.stage);
     let heat = station.session.nef.intensity(station.session.stage);
     let shake = if aiming {
@@ -82,11 +83,17 @@ pub fn follow(
     *camera.0 = Transform::from_translation(pivot + offset)
         .with_rotation(rotation * Quat::from_rotation_z(roll));
     if portrait {
-        *camera.0 = Transform::from_translation(feet+vec3(0.48,1.58,-1.31))
-            .looking_at(feet+vec3(0.415,1.42,0.145), Vec3::Y);
+        *camera.0 = Transform::from_translation(feet + vec3(0.48, 1.58, -1.31))
+            .looking_at(feet + vec3(0.415, 1.42, 0.145), Vec3::Y);
     }
     if let Projection::Perspective(p) = &mut *camera.1 {
-        p.fov = if portrait { 0.78 } else if aiming { 0.73 } else { 1.03 + heat * 0.17 };
+        p.fov = if portrait {
+            0.78
+        } else if aiming {
+            0.73
+        } else {
+            1.03 + heat * 0.17
+        };
         p.near = 0.035;
     }
     *body.0 = Transform::from_translation(feet).with_rotation(yaw);

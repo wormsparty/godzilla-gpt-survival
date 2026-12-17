@@ -4,13 +4,6 @@ use bevy::window::PresentMode;
 
 const SCENES: [Stage; 4] = [Stage::Crossing, Stage::Flood, Stage::Quay, Stage::Final];
 
-#[derive(Default)]
-struct Run {
-    index: usize,
-    seconds: f64,
-    frames: Vec<f64>,
-}
-
 fn load(stage: Stage, controls: &mut Controls) -> Station {
     let session = Session::benchmark(stage);
     let pos = session.position(LOCAL);
@@ -31,31 +24,58 @@ pub fn configure(app: &mut App, window: &mut Window) {
         .add_systems(Last, measure);
 }
 
-fn measure(mut commands: Commands, mut frame: Local<u32>,mut station: ResMut<Station>,mut c: ResMut<Controls>,mut exit: MessageWriter<AppExit>){
-use bevy::render::view::screenshot::{Screenshot,ScreenshotCaptured};
-let i=*frame/190; if i>0 {exit.write(AppExit::Success);return;}
-if *frame%190==0 {
- *c=Controls::default();
- *station=Station::default();
- c.captured=true;
- match i {
- 0=>c.captured=false,
- 1=>c.page=crate::controls::Page::Options(2),
- 2=>{},
- 3=>c.input.aiming=true,
- 4=>{station.session.stage=Stage::Powered;c.input.direction=Vec2::NEG_Y;c.input.running=true;},
- 5..=8=>{*station=load(SCENES[(i-5) as usize],&mut c); if i==5 || i==8 {station.session.nef.elapsed+=64*4;}},
- 9=>{c.settings.hatching=false;c.input.aiming=true;*station=load(Stage::Crossing,&mut c);},
- _=>{exit.write(AppExit::Success);}
- }
-}
-if *frame%100==70 {
-commands.spawn(Screenshot::primary_window()).observe(move |shot: On<ScreenshotCaptured>|{
-let img=shot.image.clone().try_into_dynamic().unwrap().to_rgb8();
-let mut ppm=format!("P6\n{} {}\n255\n",img.width(),img.height()).into_bytes();
-ppm.extend(img.as_raw());
-std::fs::write(format!("/tmp/ecluses/look{i}.ppm"),ppm).unwrap();
-});
-}
-*frame+=1;
+fn measure(
+    mut commands: Commands,
+    mut frame: Local<u32>,
+    mut station: ResMut<Station>,
+    mut c: ResMut<Controls>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+    let i = *frame / 190;
+    if i > 0 {
+        exit.write(AppExit::Success);
+        return;
+    }
+    if frame.is_multiple_of(190) {
+        *c = Controls::default();
+        *station = Station::default();
+        c.captured = true;
+        match i {
+            0 => c.captured = false,
+            1 => c.page = crate::controls::Page::Options(2),
+            2 => {}
+            3 => c.input.aiming = true,
+            4 => {
+                station.session.stage = Stage::Powered;
+                c.input.direction = Vec2::NEG_Y;
+                c.input.running = true;
+            }
+            5..=8 => {
+                *station = load(SCENES[(i - 5) as usize], &mut c);
+                if i == 5 || i == 8 {
+                    station.session.nef.elapsed += 64 * 4;
+                }
+            }
+            9 => {
+                c.settings.hatching = false;
+                c.input.aiming = true;
+                *station = load(Stage::Crossing, &mut c);
+            }
+            _ => {
+                exit.write(AppExit::Success);
+            }
+        }
+    }
+    if *frame % 100 == 70 {
+        commands.spawn(Screenshot::primary_window()).observe(
+            move |shot: On<ScreenshotCaptured>| {
+                let img = shot.image.clone().try_into_dynamic().unwrap().to_rgb8();
+                let mut ppm = format!("P6\n{} {}\n255\n", img.width(), img.height()).into_bytes();
+                ppm.extend(img.as_raw());
+                std::fs::write(format!("/tmp/ecluses/look{i}.ppm"), ppm).unwrap();
+            },
+        );
+    }
+    *frame += 1;
 }

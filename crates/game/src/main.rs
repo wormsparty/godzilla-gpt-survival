@@ -7,6 +7,7 @@ mod ink;
 mod scene;
 mod sound;
 mod storage;
+mod touch;
 mod trial;
 
 use bevy::prelude::*;
@@ -22,6 +23,19 @@ fn main() {
         fit_canvas_to_parent: true,
         ..default()
     };
+    // Winit multiplies the initial logical size by the device pixel ratio
+    // before the first resize event. Use the already fitted canvas on phones.
+    #[cfg(target_arch = "wasm32")]
+    if let Some(canvas) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id("game"))
+    {
+        window.resolution = (
+            canvas.client_width().max(1) as u32,
+            canvas.client_height().max(1) as u32,
+        )
+            .into();
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let measure = std::env::args_os().any(|arg| arg == "--benchmark");
     #[cfg(target_arch = "wasm32")]
@@ -50,6 +64,8 @@ fn main() {
                 controls::sample.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
             );
     }
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(Last, touch::sync);
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(window),
         ..default()
